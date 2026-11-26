@@ -12,6 +12,30 @@ on:
         required: true
         default: master
         type: string
+      channel:
+        description: "Мутабельный указатель релиза: stable, rc или none"
+        required: true
+        default: stable
+        type: choice
+        options:
+          - stable
+          - rc
+          - none
+      migrations:
+        description: "Есть ли миграции БД (влияет на бэкап в upgrade.sh)"
+        required: true
+        default: true
+        type: boolean
+      temporal_changed:
+        description: "Меняется ли образ Temporal (нужен бэкап temporal-postgres)"
+        required: true
+        default: false
+        type: boolean
+      min_runner_version:
+        description: "Минимальная совместимая версия раннера (по умолчанию равна version)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -32,6 +56,10 @@ jobs:
         run: |
           if ! printf '%s' "${{ inputs.version }}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
             echo "::error::Версия должна быть в формате vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          if ! printf '%s' "${{ inputs.channel }}" | grep -Eq '^(stable|rc|none)$'; then
+            echo "::error::channel должен быть stable, rc или none"
             exit 1
           fi
 
@@ -77,10 +105,7 @@ jobs:
           path: source
 
       # GHCR логинимся встроенным GITHUB_TOKEN, а не токеном GitHub App.
-      # Installation-токен App не может создавать пакеты в user-namespace
-      # (ошибка "installation not allowed to Create organization package").
-      # GITHUB_TOKEN привязан к владельцу репозитория unitman-release и может
-      # создавать пакеты ghcr.io/<owner>/... с правами packages: write.
+      # Installation-токен App не может создавать пакеты в user-namespace.
       - name: Login в GHCR
         uses: docker/login-action@v3
         with:
@@ -144,7 +169,8 @@ jobs:
               -X runner/config.BuildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
               -X runner/config.UnitImageTag=${{ inputs.version }} \
               -X runner/config.UnitImageRepository=unitman/unit \
-              -X runner/config.IdeImageRepository=unitman/ide" \
+              -X runner/config.IdeImageRepository=unitman/ide \
+              -X runner/config.UpdateRepository=${{ env.REGISTRY }}/${{ github.repository_owner }}/unitman-release" \
             -o dist/unitman-runner .
           tar -C dist -czf "unitman-runner_${{ inputs.version }}_linux_amd64.tar.gz" unitman-runner
 
@@ -162,49 +188,106 @@ jobs:
       - name: Checkout unitman-release
         uses: actions/checkout@v4
 
+      - name: Login в GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Скачать бинарь раннера
         uses: actions/download-artifact@v4
         with:
           name: runner
-          path: dist
+          path: artifacts
 
-      - name: Собрать манифесты
+      - name: Собрать набор файлов релиза
         run: |
           set -eu
           VERSION="${{ inputs.version }}"
-          IMAGE_PREFIX="ghcr.io/${{ github.repository_owner }}"
+          IMAGE_PREFIX="${REGISTRY}/${{ github.repository_owner }}"
+          CHANNEL="${{ inputs.channel }}"
+          MIN_RUNNER="${{ inputs.min_runner_version }}"
+          if [ -z "$MIN_RUNNER" ]; then MIN_RUNNER="$VERSION"; fi
+          RELEASED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-          sed -e "s|__VERSION__|${VERSION}|g" -e "s|__IMAGE_PREFIX__|${IMAGE_PREFIX}|g" \
-            compose.backend.yaml > dist/compose.backend.yaml
-          sed -e "s|__VERSION__|${VERSION}|g" -e "s|__IMAGE_PREFIX__|${IMAGE_PREFIX}|g" \
-            compose.runner.yaml > dist/compose.runner.yaml
+          mkdir -p dist
+          cp compose.backend.yaml compose.runner.yaml .env.example \
+             install.sh upgrade.sh install-runner.sh upgrade-runner.sh \
+             unitman-runner.service dist/
+          cp -R config runner lib dist/
+          tar -xzf artifacts/unitman-runner_*.tar.gz -C dist
+          chmod 0755 dist/unitman-runner
+          mv artifacts/unitman-runner_*.tar.gz .
 
-          sed -e "s|__VERSION__|${VERSION}|g" -e "s|__IMAGE_PREFIX__|${IMAGE_PREFIX}|g" \
-            .env.example > dist/.env.example
-          cp install.sh dist/install.sh
-          cp install-runner.sh dist/install-runner.sh
-          cp unitman-runner.service dist/unitman-runner.service
-          cp -r config dist/config
-          cp -r runner dist/runner
+          cat > dist/release.json <<JSON
+          {
+            "version": "${VERSION}",
+            "channel": "${CHANNEL}",
+            "releasedAt": "${RELEASED_AT}",
+            "components": {
+              "backend": { "image": "${IMAGE_PREFIX}/unitman-backend", "tag": "${VERSION}" },
+              "front": { "image": "${IMAGE_PREFIX}/unitman-front", "tag": "${VERSION}" },
+              "unit": { "image": "${IMAGE_PREFIX}/unitman-unit", "tag": "${VERSION}" },
+              "ide": { "image": "${IMAGE_PREFIX}/unitman-ide", "tag": "${VERSION}" },
+              "runner": { "version": "${VERSION}", "asset": "unitman-runner" }
+            },
+            "migrations": { "present": ${{ inputs.migrations }}, "backupRequired": ${{ inputs.migrations }} },
+            "temporalImageChanged": ${{ inputs.temporal_changed }},
+            "minRunnerVersion": "${MIN_RUNNER}",
+            "notesUrl": "https://github.com/${{ github.repository }}/releases/tag/${VERSION}"
+          }
+          JSON
 
-          chmod +x dist/install.sh dist/install-runner.sh
-          tar -C dist -czf "dist/unitman-release_${VERSION}.tar.gz" \
-            compose.backend.yaml compose.runner.yaml .env.example install.sh \
-            install-runner.sh unitman-runner.service config runner
+          chmod +x dist/install.sh dist/upgrade.sh dist/install-runner.sh dist/upgrade-runner.sh dist/lib/release.sh
+          (
+            cd dist
+            sha256sum compose.backend.yaml compose.runner.yaml .env.example \
+              install.sh upgrade.sh install-runner.sh upgrade-runner.sh \
+              unitman-runner.service lib/release.sh config/* runner/* \
+              unitman-runner release.json > checksums.txt
+          )
+          cat dist/checksums.txt
 
-          cd dist
-          sha256sum compose.backend.yaml compose.runner.yaml .env.example install.sh \
-            install-runner.sh "unitman-runner_${VERSION}_linux_amd64.tar.gz" \
-            "unitman-release_${VERSION}.tar.gz" > checksums.txt
-          cat checksums.txt
+          # Offline-канал: тот же набор файлов одним архивом, вместе с checksums.
+          ( cd dist && tar -czf "../unitman-release_${VERSION}.tar.gz" . )
 
       - name: Проверить compose
         run: |
           set -eu
           cp dist/.env.example dist/.env
-          docker compose -f dist/compose.backend.yaml config --quiet
-          docker compose -f dist/compose.runner.yaml config --quiet
+          sed -i "s|^UNITMAN_VERSION=.*|UNITMAN_VERSION=${{ inputs.version }}|" dist/.env
+          sed -i "s|^UNITMAN_IMAGE_PREFIX=.*|UNITMAN_IMAGE_PREFIX=${REGISTRY}/${{ github.repository_owner }}|" dist/.env
+          docker compose --env-file dist/.env -f dist/compose.backend.yaml config --quiet
+          docker compose --env-file dist/.env -f dist/compose.runner.yaml config --quiet
           rm -f dist/.env
+
+      - name: Опубликовать OCI-релиз
+        run: |
+          set -eu
+          VERSION="${{ inputs.version }}"
+          CHANNEL="${{ inputs.channel }}"
+          IMAGE="${REGISTRY}/${{ github.repository_owner }}/unitman-release"
+
+          # CMD нужен, иначе docker create (его используют upgrade.sh и
+          # unitman-runner update) падает с "no command specified".
+          printf 'FROM scratch\nCOPY . /release/\nCMD ["true"]\n' > dist/Dockerfile
+          docker build -t "${IMAGE}:${VERSION}" dist
+
+          MAJOR="${VERSION#v}"
+          MAJOR="${MAJOR%%.*}"
+          MINOR="${VERSION#v}"
+          MINOR="${MINOR%.*}"
+
+          tags="${VERSION} ${MAJOR} ${MINOR}"
+          if [ "$CHANNEL" != "none" ]; then
+            tags="$tags $CHANNEL"
+          fi
+
+          for tag in $tags; do
+            docker tag "${IMAGE}:${VERSION}" "${IMAGE}:${tag}"
+            docker push "${IMAGE}:${tag}"
+          done
 
       - name: Создать GitHub Release
         uses: softprops/action-gh-release@v2
@@ -217,10 +300,14 @@ jobs:
             dist/compose.runner.yaml
             dist/.env.example
             dist/install.sh
+            dist/upgrade.sh
             dist/install-runner.sh
+            dist/upgrade-runner.sh
             dist/unitman-runner.service
+            dist/lib/release.sh
+            dist/release.json
             dist/checksums.txt
-            dist/unitman-release_${{ inputs.version }}.tar.gz
-            dist/unitman-runner_${{ inputs.version }}_linux_amd64.tar.gz
+            unitman-release_${{ inputs.version }}.tar.gz
+            unitman-runner_${{ inputs.version }}_linux_amd64.tar.gz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

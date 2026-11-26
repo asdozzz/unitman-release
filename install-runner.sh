@@ -1,62 +1,175 @@
 #!/bin/sh
-# Установка сервера 2 (runner). Запускать из каталога с ассетами релиза:
-#   ./install-runner.sh <backend-host>
+# Установка сервера 2 (runner).
+#
+#   ./install-runner.sh --version v1.2.4 --registry ghcr.io/owner <backend-host>
+#   ./install-runner.sh --offline ./unitman-release_v1.2.4.tar.gz <backend-host>
+#
+# Если раннер уже установлен, скрипт передаёт управление upgrade-runner.sh.
 set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$ROOT_DIR"
 
-if [ "$#" -lt 1 ]; then
-    echo "Использование: $0 <backend-host>" >&2
-    exit 1
-fi
-
-BACKEND_HOST="$1"
 RUNTIME_HOME="${UNITMAN_HOME:-/opt/unitman}"
+RELEASES_DIR="$RUNTIME_HOME/.releases"
+VERSION=""
+PREFIX=""
+OFFLINE=""
+BACKEND_HOST=""
+ASSUME_YES=0
 
-command -v docker >/dev/null 2>&1 || {
-    echo "Не найден docker" >&2
-    exit 1
+. "$ROOT_DIR/lib/release.sh"
+
+usage() {
+    cat <<'EOF'
+Использование: ./install-runner.sh [ОПЦИИ] <backend-host>
+
+  --version VERSION   версия релиза, например v1.2.4 (или stable)
+  --registry PREFIX   префикс реестра, например ghcr.io/owner
+  --offline PATH      каталог или tar.gz с манифестами релиза
+  --home DIR          каталог установки, по умолчанию /opt/unitman
+  --yes, -y           без подтверждений
+  -h, --help          эта справка
+
+backend-host — адрес API сервера 1, например https://unitman.example.com
+EOF
 }
-docker compose version >/dev/null 2>&1 || {
-    echo "Нужен docker compose v2" >&2
-    exit 1
-}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --version)
+            VERSION="$2"
+            shift 2
+            ;;
+        --registry)
+            PREFIX="$2"
+            shift 2
+            ;;
+        --offline)
+            OFFLINE="$2"
+            shift 2
+            ;;
+        --home)
+            RUNTIME_HOME="$2"
+            RELEASES_DIR="$RUNTIME_HOME/.releases"
+            shift 2
+            ;;
+        --yes|-y)
+            ASSUME_YES=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        -*)
+            usage >&2
+            die "Неизвестный флаг: $1"
+            ;;
+        *)
+            BACKEND_HOST="$1"
+            shift
+            ;;
+    esac
+done
+
+export ASSUME_YES
+need docker
+docker compose version >/dev/null 2>&1 || die "Нужен docker compose v2"
 
 if ! docker info --format '{{json .Runtimes}}' | grep -q 'sysbox-runc'; then
-    echo "Не найден docker runtime sysbox-runc. Установите sysbox и повторите." >&2
-    exit 1
-fi
-
-if [ ! -x ./unitman-runner ]; then
-    echo "Нет бинаря unitman-runner. Распакуйте unitman-runner_*_linux_amd64.tar.gz рядом со скриптом." >&2
-    exit 1
+    die "Не найден docker runtime sysbox-runc. Установите sysbox и повторите."
 fi
 
 if [ -n "${GHCR_TOKEN:-}" ] && [ -n "${GHCR_USER:-}" ]; then
     printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
 fi
 
+# Уже установленный раннер обновляем тем же механизмом, что и upgrade-runner.sh.
+if [ -x "$RUNTIME_HOME/unitman-runner" ] && [ -f "$RUNTIME_HOME/config.json" ] && [ -z "$OFFLINE" ]; then
+    [ -n "$VERSION" ] || die "Раннер уже установлен: укажите --version для обновления"
+    if [ -f "$ROOT_DIR/upgrade-runner.sh" ]; then
+        log "Раннер уже установлен: передаю управление upgrade-runner.sh"
+        if [ "$ASSUME_YES" = "1" ]; then
+            exec "$ROOT_DIR/upgrade-runner.sh" --yes --home "$RUNTIME_HOME" "$VERSION"
+        fi
+        exec "$ROOT_DIR/upgrade-runner.sh" --home "$RUNTIME_HOME" "$VERSION"
+    fi
+fi
+
+[ -n "$BACKEND_HOST" ] || { usage >&2; die "Укажите backend-host"; }
+
+PREFIX=${PREFIX:-${UNITMAN_IMAGE_PREFIX:-}}
+[ -n "$PREFIX" ] || die "Укажите --registry ghcr.io/owner или UNITMAN_IMAGE_PREFIX"
+REPO=$(release_repo "$PREFIX" "${UNITMAN_RELEASE_REPO:-}")
+[ -n "$VERSION" ] || die "Укажите --version (например v1.2.4)"
+
+mkdir -p "$RELEASES_DIR" "$RUNTIME_HOME/backups"
+BUNDLE="$RELEASES_DIR/.install-$$"
+
+if [ -n "$OFFLINE" ]; then
+    if [ -d "$OFFLINE" ]; then
+        mkdir -p "$BUNDLE"
+        cp -R "$OFFLINE"/. "$BUNDLE"/
+    elif [ -f "$OFFLINE" ]; then
+        mkdir -p "$BUNDLE"
+        tar -xzf "$OFFLINE" -C "$BUNDLE"
+    else
+        die "Не найден --offline путь: $OFFLINE"
+    fi
+else
+    pull_release "$REPO" "$VERSION" "$BUNDLE"
+    verify_release "$BUNDLE"
+fi
+
+RESOLVED=$(json_get "$BUNDLE/release.json" version)
+: "${RESOLVED:=$VERSION}"
+DEST="$RELEASES_DIR/$RESOLVED"
+rm -rf "$DEST"
+mv "$BUNDLE" "$DEST"
+
+[ -f "$DEST/unitman-runner" ] || die "В релизе нет бинаря unitman-runner"
+
 install -d "$RUNTIME_HOME"
-install -m 0755 ./unitman-runner "$RUNTIME_HOME/unitman-runner"
+install -m 0755 "$DEST/unitman-runner" "$RUNTIME_HOME/unitman-runner"
 
 mkdir -p "$RUNTIME_HOME/runner" "$RUNTIME_HOME/.docker/proxy"
-cp ./runner/nginx.conf "$RUNTIME_HOME/runner/nginx.conf"
-cp ./runner/index.html "$RUNTIME_HOME/runner/index.html"
-cp ./runner/nginx.conf "$RUNTIME_HOME/.docker/proxy/nginx.conf"
-cp ./runner/index.html "$RUNTIME_HOME/.docker/proxy/index.html"
-cp ./compose.runner.yaml "$RUNTIME_HOME/compose.runner.yaml"
+for file in "$DEST"/runner/*; do
+    [ -f "$file" ] || continue
+    base=$(basename "$file")
+    install -m 0644 "$file" "$RUNTIME_HOME/runner/$base"
+    install -m 0644 "$file" "$RUNTIME_HOME/.docker/proxy/$base"
+done
+[ -f "$DEST/compose.runner.yaml" ] && install -m 0644 "$DEST/compose.runner.yaml" "$RUNTIME_HOME/compose.runner.yaml"
+[ -f "$DEST/unitman-runner.service" ] && install -m 0644 "$DEST/unitman-runner.service" "$RUNTIME_HOME/unitman-runner.service"
 
-cd "$RUNTIME_HOME"
-echo "Регистрирую раннер на $BACKEND_HOST"
-./unitman-runner init "$BACKEND_HOST"
+if [ -d "$DEST/lib" ]; then
+    mkdir -p "$RUNTIME_HOME/lib"
+    for file in "$DEST"/lib/*; do install -m 0755 "$file" "$RUNTIME_HOME/lib/$(basename "$file")"; done
+fi
+for file in upgrade-runner.sh install-runner.sh; do
+    [ -f "$DEST/$file" ] && install -m 0755 "$DEST/$file" "$RUNTIME_HOME/$file"
+done
 
-install -m 0644 "$ROOT_DIR/unitman-runner.service" /etc/systemd/system/unitman-runner.service
-systemctl daemon-reload
-systemctl enable --now unitman-runner
+if [ ! -f "$RUNTIME_HOME/config.json" ]; then
+    log "Регистрирую раннер на $BACKEND_HOST"
+    ( cd "$RUNTIME_HOME" && ./unitman-runner init "$BACKEND_HOST" )
+fi
 
-docker compose -f compose.runner.yaml up -d
+if [ -f "$RUNTIME_HOME/unitman-runner.service" ] && [ -d /etc/systemd/system ]; then
+    install -m 0644 "$RUNTIME_HOME/unitman-runner.service" /etc/systemd/system/unitman-runner.service
+    systemctl daemon-reload
+    systemctl enable --now unitman-runner
+    systemctl restart unitman-runner
+    sleep 3
+    systemctl is-active --quiet unitman-runner || die "unitman-runner не активен: journalctl -u unitman-runner"
+else
+    ( cd "$RUNTIME_HOME" && ./unitman-runner start )
+fi
 
-echo "Готово."
-echo "Дальше: в админке задайте публичный адрес раннера (publicAddress) на порт 8087."
-echo "Проверка: curl -fsS http://127.0.0.1:8087/__unitman/health"
+( cd "$RUNTIME_HOME" && docker compose -f compose.runner.yaml up -d )
+
+log "Готово: $("$RUNTIME_HOME/unitman-runner" version 2>/dev/null || printf '%s' "$RESOLVED")"
+log "Дальше: в админке задайте публичный адрес раннера (publicAddress) на порт 8087."
+log "Проверка: curl -fsS http://127.0.0.1:8087/__unitman/health"
+log "Обновление: $RUNTIME_HOME/upgrade-runner.sh <версия>"

@@ -4,9 +4,43 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Unitman Proxy Host</title>
+    <link rel="icon" type="image/svg+xml"
+          href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Crect%20width='64'%20height='64'%20rx='14'%20fill='%232f6fb0'/%3E%3Cpolygon%20points='32,7%2055,19.5%2055,44.5%2032,57%209,44.5%209,19.5'%20fill='%23ffffff'/%3E%3Cpolygon%20points='32,7%2055,19.5%2032,32%209,19.5'%20fill='%23e89a2b'/%3E%3Cpath%20d='M32%2032%209%2019.5M32%2032l23-12.5M32%2032v25'%20fill='none'%20stroke='%232f6fb0'%20stroke-width='2.5'%20stroke-linejoin='round'/%3E%3C/svg%3E">
+    <meta name="theme-color" content="#2f6fb0">
+    <style>
+        :root { color-scheme: light dark; }
+        body {
+            margin: 0;
+            padding: 32px;
+            background: #ffffff;
+            color: #1f2328;
+            font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        }
+        h1 {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            margin: 0 0 8px;
+            font-size: 24px;
+        }
+        p { margin: 0; color: #59636e; }
+        @media (prefers-color-scheme: dark) {
+            body { background: #0d1117; color: #e6edf3; }
+            p { color: #9198a1; }
+        }
+    </style>
 </head>
 <body>
-<h1>Unitman Proxy Host</h1>
+<h1>
+    <svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true" style="display:block">
+        <rect width="64" height="64" rx="14" fill="#2f6fb0"/>
+        <polygon points="32,7 55,19.5 55,44.5 32,57 9,44.5 9,19.5" fill="#ffffff"/>
+        <polygon points="32,7 55,19.5 32,32 9,19.5" fill="#e89a2b"/>
+        <path d="M32 32 9 19.5M32 32l23-12.5M32 32v25" fill="none" stroke="#2f6fb0"
+              stroke-width="2.5" stroke-linejoin="round"/>
+    </svg>
+    Unitman Proxy Host
+</h1>
 <p>Static proxy host for Unitman runner traffic.</p>
 </body>
 </html>

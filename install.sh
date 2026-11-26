@@ -1,109 +1,294 @@
 #!/bin/sh
-# Установка сервера 1 (backend + front). Запускать из каталога с ассетами релиза.
+# Установка сервера 1 (backend + front).
+#
+# Установка версии:  ./install.sh --version v1.2.4 --registry ghcr.io/<owner>
+# Обновление:        ./upgrade.sh v1.2.4
+# Без сети (архив):  ./install.sh --offline ./unitman-release_v1.2.4.tar.gz
+#
+# Манифесты и скрипты берутся из OCI-образа <prefix>/unitman-release:<версия>
+# в том же реестре, что и образы приложения, поэтому отдельный архив не нужен.
 set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$ROOT_DIR"
 
-COMPOSE_FILE="${COMPOSE_FILE:-compose.backend.yaml}"
 ENV_FILE="${ENV_FILE:-.env}"
+RELEASES_DIR="$ROOT_DIR/.releases"
+COMPOSE_FILE="compose.backend.yaml"
 
-need() {
-    command -v "$1" >/dev/null 2>&1 || {
-        echo "Не найдено: $1" >&2
-        exit 1
-    }
+VERSION=""
+PREFIX=""
+OFFLINE=""
+ASSUME_YES=0
+
+. "$ROOT_DIR/lib/release.sh"
+
+usage() {
+    cat <<'EOF'
+Использование: ./install.sh [ОПЦИИ]
+
+  --version VERSION   версия релиза, например v1.2.4 (или stable)
+  --registry PREFIX   префикс реестра, например ghcr.io/owner
+  --offline PATH      каталог или tar.gz с манифестами релиза (без GHCR)
+  --yes, -y           без интерактивных подтверждений
+  -h, --help          эта справка
+
+Без --offline требуется docker login ghcr.io (переменные GHCR_USER/GHCR_TOKEN
+подхватываются автоматически).
+EOF
 }
 
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --version)
+            [ "$#" -ge 2 ] || die "--version требует значение"
+            VERSION="$2"
+            shift 2
+            ;;
+        --registry)
+            [ "$#" -ge 2 ] || die "--registry требует значение"
+            PREFIX="$2"
+            shift 2
+            ;;
+        --offline)
+            [ "$#" -ge 2 ] || die "--offline требует путь"
+            OFFLINE="$2"
+            shift 2
+            ;;
+        --yes|-y)
+            ASSUME_YES=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage >&2
+            die "Неизвестный аргумент: $1"
+            ;;
+    esac
+done
+
+export ASSUME_YES
 need docker
-docker compose version >/dev/null 2>&1 || {
-    echo "Нужен docker compose v2" >&2
-    exit 1
+need curl
+need openssl
+docker compose version >/dev/null 2>&1 || die "Нужен docker compose v2"
+
+if [ -n "${GHCR_TOKEN:-}" ] && [ -n "${GHCR_USER:-}" ]; then
+    log "Логин в GHCR как $GHCR_USER"
+    printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+fi
+
+if [ -f "$ENV_FILE" ] && [ -n "$OFFLINE" ]; then
+    die "Установка уже есть: offline-обновление выполняется через upgrade.sh с UNITMAN_RELEASE_REPO, указывающим на локальный реестр"
+fi
+
+# --------------------------------------------------------------------------
+# Уже установлено: обновление по версии
+# --------------------------------------------------------------------------
+
+if [ -f "$ENV_FILE" ] && [ -z "$OFFLINE" ]; then
+    CURRENT_VERSION=$(env_get UNITMAN_VERSION)
+    [ -n "$VERSION" ] || die "Установка уже есть ($CURRENT_VERSION): укажите --version для обновления"
+    TARGET="$VERSION"
+
+    if [ -f "$ROOT_DIR/upgrade.sh" ]; then
+        log "Установка уже есть ($CURRENT_VERSION): передаю управление upgrade.sh"
+        if [ "$ASSUME_YES" = "1" ]; then
+            exec "$ROOT_DIR/upgrade.sh" --yes "$TARGET"
+        fi
+        exec "$ROOT_DIR/upgrade.sh" "$TARGET"
+    fi
+fi
+
+# --------------------------------------------------------------------------
+# Получение манифестов
+# --------------------------------------------------------------------------
+
+PREFIX=${PREFIX:-$(env_get UNITMAN_IMAGE_PREFIX)}
+[ -n "$PREFIX" ] || die "Укажите --registry ghcr.io/owner или UNITMAN_IMAGE_PREFIX в .env"
+case "$PREFIX" in
+    *CHANGE_ME*) die "--registry не заполнен" ;;
+esac
+
+REPO=$(release_repo "$PREFIX" "$(env_get UNITMAN_RELEASE_REPO)")
+[ -n "$VERSION" ] || die "Укажите --version (например v1.2.4)"
+
+mkdir -p "$RELEASES_DIR"
+BUNDLE="$RELEASES_DIR/.install-$$"
+
+if [ -n "$OFFLINE" ]; then
+    if [ -d "$OFFLINE" ]; then
+        mkdir -p "$BUNDLE"
+        cp -R "$OFFLINE"/. "$BUNDLE"/
+    elif [ -f "$OFFLINE" ]; then
+        mkdir -p "$BUNDLE"
+        tar -xzf "$OFFLINE" -C "$BUNDLE"
+    else
+        die "Не найден --offline путь: $OFFLINE"
+    fi
+    RESOLVED=$(json_get "$BUNDLE/release.json" version)
+    : "${RESOLVED:=$VERSION}"
+else
+    pull_release "$REPO" "$VERSION" "$BUNDLE"
+    verify_release "$BUNDLE"
+    RESOLVED=$(json_get "$BUNDLE/release.json" version)
+    : "${RESOLVED:=$VERSION}"
+fi
+
+DEST="$RELEASES_DIR/$RESOLVED"
+rm -rf "$DEST"
+mv "$BUNDLE" "$DEST"
+
+# --------------------------------------------------------------------------
+# Раскладка файлов в рабочий каталог
+# --------------------------------------------------------------------------
+
+install_file() {
+    src=$1
+    dst=$2
+    cp "$src" "$dst.tmp.$$"
+    chmod 0755 "$dst.tmp.$$"
+    mv "$dst.tmp.$$" "$dst"
 }
 
-random_hex() {
-    openssl rand -hex 32
+for file in "$COMPOSE_FILE" compose.runner.yaml unitman-runner.service; do
+    [ -f "$DEST/$file" ] && install_file "$DEST/$file" "$ROOT_DIR/$file"
+done
+for file in upgrade.sh install.sh install-runner.sh upgrade-runner.sh; do
+    [ -f "$DEST/$file" ] && install_file "$DEST/$file" "$ROOT_DIR/$file"
+done
+[ -d "$DEST/lib" ] && {
+    mkdir -p "$ROOT_DIR/lib"
+    for file in "$DEST"/lib/*; do install_file "$file" "$ROOT_DIR/lib/$(basename "$file")"; done
+}
+[ -d "$DEST/config" ] && {
+    mkdir -p "$ROOT_DIR/config"
+    for file in "$DEST"/config/*; do install_file "$file" "$ROOT_DIR/config/$(basename "$file")"; done
+}
+[ -d "$DEST/runner" ] && {
+    mkdir -p "$ROOT_DIR/runner"
+    for file in "$DEST"/runner/*; do install_file "$file" "$ROOT_DIR/runner/$(basename "$file")"; done
 }
 
-random_b64() {
-    openssl rand -base64 32
-}
+# --------------------------------------------------------------------------
+# .env и секреты
+# --------------------------------------------------------------------------
 
 if [ ! -f "$ENV_FILE" ]; then
-    echo "Создаю $ENV_FILE из .env.example"
-    cp .env.example "$ENV_FILE"
+    log "Создаю $ENV_FILE"
+    cp "$DEST/.env.example" "$ENV_FILE"
+    env_set UNITMAN_VERSION "$RESOLVED"
+    env_set UNITMAN_IMAGE_PREFIX "$PREFIX"
 
-    # Секреты. Значения можно заменить вручную после установки.
-    sed -i \
-        -e "s|^APP_SECRET=.*|APP_SECRET=$(random_hex)|" \
-        -e "s|^JWT_PASSPHRASE=.*|JWT_PASSPHRASE=$(random_hex)|" \
-        -e "s|^DB_PASS=.*|DB_PASS=$(random_hex)|" \
-        -e "s|^RUNNER_SECRET_MASTER_KEY=.*|RUNNER_SECRET_MASTER_KEY=$(random_hex)|" \
-        -e "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$(random_hex)|" \
-        -e "s|^REDIS_USER_PASSWORD=.*|REDIS_USER_PASSWORD=$(random_hex)|" \
-        -e "s|^MINIO_ROOT_PASSWORD=.*|MINIO_ROOT_PASSWORD=$(random_hex)|" \
-        -e "s|^TEMPORAL_DB_PASSWORD=.*|TEMPORAL_DB_PASSWORD=$(random_hex)|" \
-        -e "s|^CENTRIFUGO_API_KEY=.*|CENTRIFUGO_API_KEY=$(random_hex)|" \
-        -e "s|^CENTRIFUGO_SECRET=.*|CENTRIFUGO_SECRET=$(random_hex)|" \
-        -e "s|^OPENCODE_CREDENTIALS_KEY=.*|OPENCODE_CREDENTIALS_KEY=$(random_b64)|" \
-        -e "s|^LICHNIY_TOKEN_CREDENTIALS_KEY=.*|LICHNIY_TOKEN_CREDENTIALS_KEY=$(random_b64)|" \
-        "$ENV_FILE"
+    random_hex() { openssl rand -hex 32; }
+    random_b64() { openssl rand -base64 32; }
+
+    env_set APP_SECRET "$(random_hex)"
+    env_set JWT_PASSPHRASE "$(random_hex)"
+    env_set DB_PASS "$(random_hex)"
+    env_set RUNNER_SECRET_MASTER_KEY "$(random_hex)"
+    env_set REDIS_PASSWORD "$(random_hex)"
+    env_set REDIS_USER_PASSWORD "$(random_hex)"
+    env_set MINIO_ROOT_PASSWORD "$(random_hex)"
+    env_set TEMPORAL_DB_PASSWORD "$(random_hex)"
+    env_set CENTRIFUGO_API_KEY "$(random_hex)"
+    env_set CENTRIFUGO_SECRET "$(random_hex)"
+    env_set OPENCODE_CREDENTIALS_KEY "$(random_b64)"
+    env_set LICHNIY_TOKEN_CREDENTIALS_KEY "$(random_b64)"
+
     chmod 600 "$ENV_FILE"
-    echo "Проверьте в $ENV_FILE: UNITMAN_REGISTRY_PUBLIC_ADDRESS, VITE_API_HOST, VITE_CENTRIFUGE_HOST."
+    log "Проверьте в $ENV_FILE: UNITMAN_REGISTRY_PUBLIC_ADDRESS, VITE_API_HOST, VITE_CENTRIFUGE_HOST."
+else
+    env_set UNITMAN_VERSION "$RESOLVED"
+    env_set UNITMAN_IMAGE_PREFIX "$PREFIX"
 fi
 
 # JWT-ключи монтируются в контейнеры и не попадают в образ.
 if [ ! -f secrets/jwt/private.pem ]; then
-    echo "Генерирую JWT-ключи в secrets/jwt"
+    log "Генерирую JWT-ключи в secrets/jwt"
     mkdir -p secrets/jwt
-    # shellcheck disable=SC1090
-    . "./$ENV_FILE"
+    passphrase=$(env_get JWT_PASSPHRASE)
+    [ -n "$passphrase" ] || die "JWT_PASSPHRASE пуст в $ENV_FILE"
     openssl genpkey -out secrets/jwt/private.pem -aes256 -algorithm rsa \
-        -pkeyopt rsa_keygen_bits:4096 -pass "pass:${JWT_PASSPHRASE}"
+        -pkeyopt rsa_keygen_bits:4096 -pass "pass:${passphrase}"
     openssl pkey -in secrets/jwt/private.pem -out secrets/jwt/public.pem \
-        -pubout -passin "pass:${JWT_PASSPHRASE}"
+        -pubout -passin "pass:${passphrase}"
     chmod 600 secrets/jwt/private.pem
 fi
 
-if [ -n "${GHCR_TOKEN:-}" ] && [ -n "${GHCR_USER:-}" ]; then
-    echo "Логин в GHCR как $GHCR_USER"
-    printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+BACKUP_DIR=$(env_get BACKUP_DIR)
+: "${BACKUP_DIR:=./backups}"
+case "$BACKUP_DIR" in
+    /*) ;;
+    *) BACKUP_DIR="$ROOT_DIR/$BACKUP_DIR" ;;
+esac
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+
+# --------------------------------------------------------------------------
+# Запуск
+# --------------------------------------------------------------------------
+
+compose() {
+    docker compose --env-file "$ENV_FILE" -f "$ROOT_DIR/$COMPOSE_FILE" "$@"
+}
+
+if [ -n "$OFFLINE" ]; then
+    log "Offline-режим: образы не скачиваются, используются локальные"
+else
+    log "Скачиваю образы $RESOLVED"
+    compose pull
 fi
 
-echo "Скачиваю образы"
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull
+log "Применяю миграции"
+compose run --rm migrate
 
-echo "Применяю миграции"
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" run --rm migrate
+log "Поднимаю сервисы"
+compose up -d --remove-orphans
 
-echo "Поднимаю сервисы"
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d
+API_PORT=$(env_get UNITMAN_API_PORT)
+: "${API_PORT:=8082}"
+
+i=0
+while [ "$i" -lt 60 ]; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' \
+        "http://127.0.0.1:${API_PORT}/api/runner/list" 2>/dev/null || true)
+    case "$code" in
+        2*|3*|4*) break ;;
+    esac
+    i=$((i + 1))
+    sleep 2
+done
+if [ "$i" -ge 60 ]; then
+    die "API не ответил за 120 секунд. Проверьте: docker compose --env-file $ENV_FILE -f $COMPOSE_FILE logs"
+fi
 
 # Раннер берёт образы юнита и IDE из локального реестра бэкенда.
 # Копируем их из GHCR в unitman-registry под именами, которые ждёт раннер.
-if [ -n "${UNITMAN_VERSION:-}" ] && [ -n "${UNITMAN_IMAGE_PREFIX:-}" ]; then
-    REGISTRY="127.0.0.1:${UNITMAN_REGISTRY_PUBLIC_PORT:-5000}"
-    echo "Жду готовности локального реестра $REGISTRY"
-    i=0
-    until wget -q -O /dev/null "http://${REGISTRY}/v2/" 2>/dev/null || \
-          curl -fsS "http://${REGISTRY}/v2/" >/dev/null 2>&1; do
-        i=$((i + 1))
-        [ "$i" -lt 60 ] || {
-            echo "Реестр $REGISTRY не поднялся" >&2
-            exit 1
-        }
-        sleep 2
-    done
-    for image in unit ide; do
-        SRC="${UNITMAN_IMAGE_PREFIX}/unitman-${image}:${UNITMAN_VERSION}"
-        DST="${REGISTRY}/unitman/${image}:${UNITMAN_VERSION}"
-        echo "Публикую $SRC -> $DST"
-        docker pull "$SRC"
-        docker tag "$SRC" "$DST"
-        docker push "$DST"
-    done
-fi
+REGISTRY_PORT=$(env_get UNITMAN_REGISTRY_PUBLIC_PORT)
+: "${REGISTRY_PORT:=5000}"
+REGISTRY="127.0.0.1:${REGISTRY_PORT}"
+i=0
+until curl -fsS "http://${REGISTRY}/v2/" >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ "$i" -lt 60 ] || die "Реестр $REGISTRY не поднялся"
+    sleep 2
+done
 
-echo "Готово. Проверьте:"
-echo "  docker compose --env-file $ENV_FILE -f $COMPOSE_FILE ps"
-echo "  curl -fsS http://127.0.0.1:${UNITMAN_API_PORT:-8082}/api/health || true"
+for image in unit ide; do
+    SRC="${PREFIX}/unitman-${image}:${RESOLVED}"
+    DST="${REGISTRY}/unitman/${image}:${RESOLVED}"
+    log "Публикую $SRC -> $DST"
+    docker pull "$SRC"
+    docker tag "$SRC" "$DST"
+    docker push "$DST"
+done
+
+log "Готово: $RESOLVED"
+log "Проверьте:"
+log "  docker compose --env-file $ENV_FILE -f $COMPOSE_FILE ps"
+log "  curl -fsS http://127.0.0.1:${API_PORT}/api/runner/list || true"
+log "Обновление в дальнейшем: ./upgrade.sh <версия>"

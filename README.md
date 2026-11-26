@@ -3,109 +3,191 @@
 Приватный репозиторий релизов: workflow сборки, шаблоны compose, скрипты
 установки и клиентская документация. Исходников здесь нет.
 
+Обновление клиента не требует архивов: манифесты, скрипты и бинарь раннера
+публикуются как OCI-образ `ghcr.io/<owner>/unitman-release:<версия>` в том же
+реестре, что и образы приложения. Клиент указывает версию, остальное делают
+`upgrade.sh` и `upgrade-runner.sh`.
+
 ## Как выпустить релиз
 
 1. Actions → workflow `release` → `Run workflow`.
-2. Указать `version` в формате `v1.2.3` и `ref` (ветка или тег исходников,
-   по умолчанию `master`).
-3. Дождаться зелёного workflow: соберутся образы `ghcr.io/<owner>/unitman/*`
-   и GitHub Release с ассетами.
-4. Скачать ассеты из GitHub Release.
-5. Установить на два сервера (см. ниже).
-6. Выдать клиенту доступ к этому репозиторию, pull-токен GHCR и ассеты.
+2. Заполнить входы:
+   - `version` — `v1.2.3`;
+   - `ref` — ветка или тег исходников, по умолчанию `master`;
+   - `channel` — `stable`, `rc` или `none` (мутабельный указатель релиза);
+   - `migrations` — есть ли миграции БД (влияет на автоматический бэкап);
+   - `temporal_changed` — меняется ли образ Temporal;
+   - `min_runner_version` — минимальная совместимая версия раннера.
+3. Дождаться зелёного workflow: соберутся образы `ghcr.io/<owner>/unitman-*`,
+   OCI-релиз `ghcr.io/<owner>/unitman-release:<version>` и GitHub Release.
+4. Выдать клиенту доступ к репозиторию, pull-токен GHCR и доступ к
+   `ghcr.io/<owner>/unitman-release`.
 
-## Состав релиза
+## Что публикуется
 
-| Файл | Назначение |
-| --- | --- |
-| `compose.backend.yaml` | Сервер 1: бэкенд и фронт |
-| `compose.runner.yaml` | Сервер 2: nginx-прокси раннера |
-| `.env.example` | Шаблон окружения |
-| `install.sh` | Установка сервера 1 |
-| `install-runner.sh` | Установка сервера 2 |
-| `unitman-runner.service` | systemd-юнит раннера |
-| `config/` | Конфиги registry и Centrifugo |
-| `runner/` | nginx-конфиг и заглушка прокси |
-| `unitman-runner_*_linux_amd64.tar.gz` | Бинарь раннера |
-| `unitman-release_*.tar.gz` | Все манифесты одним архивом |
-| `checksums.txt` | Контрольные суммы |
+| Артефакт | Где | Назначение |
+| --- | --- | --- |
+| `unitman-backend`, `unitman-front`, `unitman-unit`, `unitman-ide` | GHCR, тег `vX.Y.Z` | образы приложения, тег не перезаписывается |
+| `unitman-release` | GHCR, теги `vX.Y.Z`, `X`, `X.Y`, `stable`/`rc` | манифесты, скрипты, `release.json`, `checksums.txt`, бинарь раннера |
+| GitHub Release | тег `vX.Y.Z` | те же файлы по отдельности и `unitman-release_vX.Y.Z.tar.gz` для offline |
+| `unitman-runner_*_linux_amd64.tar.gz` | GitHub Release | offline-установка раннера |
 
-## Сервер 1: бэкенд и фронт
+Внутри OCI-релиза (`/release`):
+
+```
+compose.backend.yaml   compose.runner.yaml   .env.example
+install.sh  upgrade.sh  install-runner.sh  upgrade-runner.sh
+unitman-runner.service  lib/release.sh
+config/  runner/  release.json  checksums.txt  unitman-runner
+```
+
+## Сервер 1: установка
 
 Требования: Docker с compose v2, 4+ ГБ RAM, домен для фронта.
 
+Первичная установка без архива — одноразово получить скрипты (через git или
+GitHub Release), дальше всё делает `install.sh`:
+
 ```sh
-tar -xzf unitman-release_v1.2.3.tar.gz
-cd unitman-release_v1.2.3
-cp .env.example .env
-# заполните домены: UNITMAN_REGISTRY_PUBLIC_ADDRESS, VITE_API_HOST, VITE_CENTRIFUGE_HOST
-# и CORS_ALLOW_ORIGIN под домен фронта, если API открыт напрямую.
+git clone --branch v1.2.4 <repo-url> unitman-release
+cd unitman-release
 export GHCR_USER=<github-user>
 export GHCR_TOKEN=<token с read:packages>
-sh install.sh
+./install.sh --version v1.2.4 --registry ghcr.io/<owner>
 ```
 
-`install.sh` сгенерирует секреты (если `.env` не заполнен), создаст JWT-ключи
-в `secrets/jwt`, скачает образы, применит миграции, поднимет сервисы и
-скопирует образы `unit` и `ide` в локальный реестр для раннера.
+Либо без git (нужны два файла релиза):
+
+```sh
+mkdir -p unitman && cd unitman && mkdir -p lib
+BASE=https://github.com/<owner>/unitman-release/releases/download/v1.2.4
+curl -fL -H "Authorization: Bearer $GITHUB_TOKEN" "$BASE/install.sh" -o install.sh
+curl -fL -H "Authorization: Bearer $GITHUB_TOKEN" "$BASE/lib/release.sh" -o lib/release.sh
+chmod +x install.sh
+./install.sh --version v1.2.4 --registry ghcr.io/<owner>
+```
+
+`install.sh` скачает OCI-релиз, сгенерирует `.env` и секреты, создаст
+JWT-ключи в `secrets/jwt`, скачает образы, применит миграции, поднимет сервисы
+и скопирует `unit`/`ide` в локальный реестр раннера.
 
 Проверка:
 
 ```sh
 docker compose --env-file .env -f compose.backend.yaml ps
-curl -fsS http://127.0.0.1:8082/api/health || true
+curl -fsS http://127.0.0.1:8082/api/runner/list || true
 ```
+
+## Сервер 1: обновление по версии
+
+```sh
+./upgrade.sh v1.2.4
+# или последняя stable:
+./upgrade.sh --channel stable
+```
+
+Что делает скрипт:
+
+1. Скачивает `unitman-release:v1.2.4` из GHCR и проверяет `checksums.txt`.
+2. Делает бэкап БД (`pg_dump -Fc`) до любых изменений, если в `release.json`
+   стоит `migrations.present: true`; путь — `backups/<from>-to-<to>-<ts>`.
+3. Кладёт манифесты версии в `.releases/v1.2.4`, обновляет рабочие
+   `compose.*.yaml`, `config/`, `runner/` и скрипты.
+4. `docker compose pull`, one-shot `migrate`, `up -d`.
+5. Проверяет, что `web`, `web-worker`, `web-temporal`, `front` запущены,
+   образы соответствуют версии, а API отвечает по HTTP.
+6. Только после этого пишет `UNITMAN_VERSION=v1.2.4` в `.env`.
+
+Опции: `--backup auto|always|never`, `--backup-dir DIR`, `--keep N`,
+`--registry PREFIX`, `--release-repo REPO`, `--yes`. При `--backup never`
+скрипт требует явного подтверждения.
+
+### Откат
+
+```sh
+./upgrade.sh --rollback                  # манифесты, образы и БД
+./upgrade.sh --rollback --manifests-only # без восстановления БД
+```
+
+Откат берёт предыдущую версию и путь к бэкапу из `.releases/state.env`:
+останавливает сервисы, пишущие в БД, делает `dropdb`/`createdb`,
+`pg_restore`, возвращает манифесты и поднимает сервисы. Down-миграции не
+запускаются. Если бэкапа для перехода не было, скрипт откатывает только
+образы и манифесты.
+
+После отката незавершённые задачи Temporal могли остаться от новой версии —
+проверьте их в админке.
+
+### Бэкапы
+
+- По умолчанию `BACKUP_DIR=./backups`, хранится `BACKUP_KEEP=5` последних.
+- В каталог бэкапа попадают `app.dump`, `app.dump.list` (проверка
+  `pg_restore -l`), `sha256`, копия `.env` и `secrets/jwt`.
+- `BACKUP_POST_CMD` вызывается с путём бэкапа последним аргументом — для
+  выгрузки за пределы хоста, например `BACKUP_POST_CMD="rclone copy"`.
+- Перед обновлением проверяется свободное место: не меньше 3× размера БД плюс
+  2 ГБ.
 
 ## Сервер 2: раннер
 
-Требования: Docker, установленный `sysbox-runc`, доступ к API, Temporal и
-реестру сервера 1.
+Требования: Docker, `sysbox-runc`, доступ к API, Temporal и реестру сервера 1.
 
 ```sh
-tar -xzf unitman-release_v1.2.3.tar.gz
-cd unitman-release_v1.2.3
-tar -xzf unitman-runner_v1.2.3_linux_amd64.tar.gz
-export GHCR_USER=<github-user>
-export GHCR_TOKEN=<token с read:packages>
-sh install-runner.sh <backend-host>
+./install-runner.sh --version v1.2.4 --registry ghcr.io/<owner> <backend-host>
 ```
 
-Скрипт проверит sysbox, зарегистрирует раннер (`unitman-runner init`),
-установит systemd-юнит и поднимет nginx-прокси на `8087`.
+Скрипт проверит sysbox, скачает бинарь из OCI-релиза, зарегистрирует раннер
+(`unitman-runner init`), установит systemd-юнит и поднимет nginx-прокси на
+`8087`. `config.json` создаётся один раз и при обновлениях не меняется.
 
-После установки в админке задайте публичный адрес раннера (`publicAddress`),
+Обновление:
+
+```sh
+/opt/unitman/upgrade-runner.sh v1.2.4
+# или штатной командой самого раннера:
+/opt/unitman/unitman-runner update --version v1.2.4
+# последняя stable:
+/opt/unitman/upgrade-runner.sh --channel stable
+```
+
+Бинарь скачивается из того же OCI-релиза, сверяется по `checksums.txt`,
+заменяется атомарно (`unitman-runner.new` → `mv`), предыдущий сохраняется в
+`backups/unitman-runner.prev`, затем перезапускается `unitman-runner.service`.
+Откат:
+
+```sh
+/opt/unitman/upgrade-runner.sh --rollback
+/opt/unitman/unitman-runner update --rollback
+```
+
+После установки задайте в админке публичный адрес раннера (`publicAddress`),
 например `https://runner.example.com`, указывающий на порт `8087`.
 
 Проверка:
 
 ```sh
-curl -fsS http://127.0.0.1:8087/__unitman/health
+/opt/unitman/unitman-runner version
 systemctl status unitman-runner
+curl -fsS http://127.0.0.1:8087/__unitman/health
 ```
 
-## Обновление
+## Закрытый контур
 
-1. Скачать новый GitHub Release.
-2. Сервер 1: заменить образы и применить миграции:
-   ```sh
-   docker compose --env-file .env -f compose.backend.yaml pull
-   docker compose --env-file .env -f compose.backend.yaml run --rm migrate
-   docker compose --env-file .env -f compose.backend.yaml up -d
-   ```
-3. Сервер 2: заменить бинарь и перезапустить:
-   ```sh
-   install -m 0755 unitman-runner /opt/unitman/unitman-runner
-   systemctl restart unitman-runner
-   docker compose -f compose.runner.yaml up -d
-   ```
-4. Проверить health и один тестовый юнит.
+Онлайн-канал требует доступа к GHCR. Если его нет:
 
-Откат: вернуть предыдущий тег образов и бинаря, перезапустить; миграции
-откатываются только из резервной копии БД.
+1. На машине с доступом выполнить `docker pull` всех образов версии и
+   `ghcr.io/<owner>/unitman-release:<версия>`, затем `skopeo copy --all`
+   (или `docker save`) в реестр клиента.
+2. Указать в `.env` `UNITMAN_IMAGE_PREFIX=<реестр клиента>` и при
+   необходимости `UNITMAN_RELEASE_REPO=<реестр>/unitman-release`.
+3. Запускать `./upgrade.sh <версия>` / `./upgrade-runner.sh <версия>` без
+   обращения к GitHub.
+4. Полностью офлайн — `install.sh --offline unitman-release_vX.Y.Z.tar.gz`.
 
 ## Ограничения MVP
 
 - Только `linux/amd64`.
-- Образы тегируются версией, без digest и подписи; теги не перезаписываются.
+- Образы тегируются версией, без digest и подписи; теги `vX.Y.Z` не
+  перезаписываются, указатели `stable`, `X`, `X.Y` — перезаписываются.
 - Edge-сервисы не публикуются.
-- `upgrade.sh` и `uninstall.sh` отсутствуют: обновление командами выше.
+- `uninstall.sh` отсутствует.

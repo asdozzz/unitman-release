@@ -3,6 +3,8 @@
 # этот compose поднимает только nginx-прокси для ссылок на юниты и IDE.
 name: unitman-runner
 
+x-unitman-compose-revision: 1
+
 services:
   unitman-proxy:
     image: nginx:1.27-alpine

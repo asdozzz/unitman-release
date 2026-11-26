@@ -1,12 +1,18 @@
 # Сервер 1: бэкенд и фронт.
-# Образы и версия подставляются release-workflow:
-#   __IMAGE_PREFIX__ -> ghcr.io/<owner>
-#   __VERSION__      -> vX.Y.Z
-# Имена образов: <owner>/unitman-backend, <owner>/unitman-front.
+# Версия и префикс реестра берутся из .env, поэтому обновление — это установка
+# UNITMAN_VERSION и `./upgrade.sh`:
+#   UNITMAN_VERSION=vX.Y.Z
+#   UNITMAN_IMAGE_PREFIX=ghcr.io/<owner>
+# Имена образов: <prefix>/unitman-backend, <prefix>/unitman-front.
 name: unitman
 
+# Ревизия схемы compose. upgrade.sh сравнивает маркеры версий: если ревизия не
+# изменилась, новые манифесты не нужны, но они всё равно скачиваются для
+# детерминированности.
+x-unitman-compose-revision: 1
+
 x-backend: &backend
-  image: __IMAGE_PREFIX__/unitman-backend:__VERSION__
+  image: ${UNITMAN_IMAGE_PREFIX}/unitman-backend:${UNITMAN_VERSION}
   restart: always
   user: root
   env_file:
@@ -14,6 +20,7 @@ x-backend: &backend
   environment:
     APP_ENV: prod
     APP_DEBUG: "false"
+    APP_VERSION: ${UNITMAN_VERSION}
     # Собирается compose-интерполяцией из .env, а не из env_file.
     DATABASE_URL: postgresql://${DB_USER}:${DB_PASS}@postgres:5432/${DB_NAME}?serverVersion=16&charset=utf8
   volumes:
@@ -248,7 +255,7 @@ services:
         condition: service_started
 
   front:
-    image: __IMAGE_PREFIX__/unitman-front:__VERSION__
+    image: ${UNITMAN_IMAGE_PREFIX}/unitman-front:${UNITMAN_VERSION}
     restart: always
     depends_on:
       web:

@@ -1,5 +1,7 @@
 .env
 secrets/
 dist/
+.releases/
+backups/
 *.tar.gz
 checksums.txt
