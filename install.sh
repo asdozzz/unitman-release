@@ -183,22 +183,6 @@ if [ ! -f "$ENV_FILE" ]; then
     env_set UNITMAN_VERSION "$RESOLVED"
     env_set UNITMAN_IMAGE_PREFIX "$PREFIX"
 
-    random_hex() { openssl rand -hex 32; }
-    random_b64() { openssl rand -base64 32; }
-
-    env_set APP_SECRET "$(random_hex)"
-    env_set JWT_PASSPHRASE "$(random_hex)"
-    env_set DB_PASS "$(random_hex)"
-    env_set RUNNER_SECRET_MASTER_KEY "$(random_hex)"
-    env_set REDIS_PASSWORD "$(random_hex)"
-    env_set REDIS_USER_PASSWORD "$(random_hex)"
-    env_set MINIO_ROOT_PASSWORD "$(random_hex)"
-    env_set TEMPORAL_DB_PASSWORD "$(random_hex)"
-    env_set CENTRIFUGO_API_KEY "$(random_hex)"
-    env_set CENTRIFUGO_SECRET "$(random_hex)"
-    env_set OPENCODE_CREDENTIALS_KEY "$(random_b64)"
-    env_set LICHNIY_TOKEN_CREDENTIALS_KEY "$(random_b64)"
-
     chmod 600 "$ENV_FILE"
     log "Проверьте в $ENV_FILE: UNITMAN_REGISTRY_PUBLIC_ADDRESS, VITE_API_HOST, VITE_CENTRIFUGE_HOST."
 else
@@ -206,16 +190,35 @@ else
     env_set UNITMAN_IMAGE_PREFIX "$PREFIX"
 fi
 
-# Centrifugo secrets: generate once and never overwrite existing values.
-# Only Centrifugo keys belong here; APP_SECRET, JWT and other application
-# secrets are owned by the application security workstream. Values are never
-# printed, and the file is kept at 600.
+# All required secrets are generated once and never overwritten on upgrade.
+# Values are never printed; output only names variables that were generated.
+# - hex keys:    openssl rand -hex 32 (64 hex chars)
+# - base64 keys: openssl rand -base64 32 (AES-256-GCM master keys expect this)
 ensure_env_secret() {
     key=$1
     [ -n "$(env_get "$key")" ] || env_set "$key" "$(openssl rand -hex 32)"
 }
+ensure_env_secret_b64() {
+    key=$1
+    [ -n "$(env_get "$key")" ] || env_set "$key" "$(openssl rand -base64 32)"
+}
+
+ensure_env_secret APP_SECRET
+ensure_env_secret MEDIATEKA_UPLOAD_TOKEN_SECRET
+ensure_env_secret OAUTH_STATE_SECRET
+ensure_env_secret JWT_PASSPHRASE
+ensure_env_secret DB_PASS
+ensure_env_secret REDIS_PASSWORD
+ensure_env_secret REDIS_USER_PASSWORD
+ensure_env_secret MINIO_ROOT_PASSWORD
+ensure_env_secret TEMPORAL_DB_PASSWORD
+ensure_env_secret RUNNER_SECRET_MASTER_KEY
+ensure_env_secret_b64 OPENCODE_CREDENTIALS_KEY
+ensure_env_secret_b64 LICHNIY_TOKEN_CREDENTIALS_KEY
 ensure_env_secret CENTRIFUGO_API_KEY
 ensure_env_secret CENTRIFUGO_SECRET
+
+log "Секреты в $ENV_FILE заполнены (пустые значения сгенерированы, существующие сохранены)."
 
 # The Centrifugo container fails closed on an empty allowlist. Installs created
 # before WS-7 do not have this key, so seed a safe localhost-only value; the
@@ -228,9 +231,12 @@ fi
 chmod 600 "$ENV_FILE"
 
 # JWT-ключи монтируются в контейнеры и не попадают в образ.
+mkdir -p secrets
+chmod 700 secrets
 if [ ! -f secrets/jwt/private.pem ]; then
     log "Генерирую JWT-ключи в secrets/jwt"
     mkdir -p secrets/jwt
+    chmod 700 secrets/jwt
     passphrase=$(env_get JWT_PASSPHRASE)
     [ -n "$passphrase" ] || die "JWT_PASSPHRASE пуст в $ENV_FILE"
     openssl genpkey -out secrets/jwt/private.pem -aes256 -algorithm rsa \
@@ -239,6 +245,7 @@ if [ ! -f secrets/jwt/private.pem ]; then
         -pubout -passin "pass:${passphrase}"
     chmod 600 secrets/jwt/private.pem
 fi
+chmod 700 secrets/jwt
 
 BACKUP_DIR=$(env_get BACKUP_DIR)
 : "${BACKUP_DIR:=./backups}"
