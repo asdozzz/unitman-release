@@ -1,0 +1,20 @@
+# Сервер 2: раннер.
+# Бинарь раннера запускается systemd-юнитом (unitman-runner.service),
+# этот compose поднимает только nginx-прокси для ссылок на юниты и IDE.
+name: unitman-runner
+
+services:
+  unitman-proxy:
+    image: nginx:1.27-alpine
+    restart: always
+    volumes:
+      - ./runner/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./runner/index.html:/usr/share/nginx/html/index.html:ro
+    ports:
+      - "${UNITMAN_RUNNER_PROXY_PORT:-8087}:80"
+
+networks:
+  # Сеть, в которую runner подключает контейнеры юнитов.
+  # Создаётся на хосте раннера при первом `docker compose up`.
+  default:
+    name: unitman_default

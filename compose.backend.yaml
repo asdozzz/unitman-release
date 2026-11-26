@@ -1,0 +1,271 @@
+# Сервер 1: бэкенд и фронт.
+# Образы и версия подставляются release-workflow:
+#   __IMAGE_PREFIX__ -> ghcr.io/<owner>/unitman
+#   __VERSION__      -> vX.Y.Z
+name: unitman
+
+x-backend: &backend
+  image: __IMAGE_PREFIX__/backend:__VERSION__
+  restart: always
+  user: root
+  env_file:
+    - .env
+  environment:
+    APP_ENV: prod
+    APP_DEBUG: "false"
+    # Собирается compose-интерполяцией из .env, а не из env_file.
+    DATABASE_URL: postgresql://${DB_USER}:${DB_PASS}@postgres:5432/${DB_NAME}?serverVersion=16&charset=utf8
+  volumes:
+    # JWT-ключи генерирует install.sh, в образ они не попадают.
+    - ./secrets/jwt:/home/containeruser/www/config/jwt:ro
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    minio:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16
+    restart: always
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASS}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  # Отдельная БД для Temporal: схему создаёт auto-setup.
+  temporal-postgres:
+    image: postgres:16
+    restart: always
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD:-temporal}
+    volumes:
+      - temporal-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  temporal:
+    image: temporalio/auto-setup:1.24.2
+    restart: always
+    depends_on:
+      temporal-postgres:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:-temporal}
+      POSTGRES_SEEDS: temporal-postgres
+      BIND_ON_IP: 0.0.0.0
+    ports:
+      - "${UNITMAN_TEMPORAL_PUBLIC_PORT:-7233}:7233"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "7233"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  temporal-ui:
+    profiles: ["ui"]
+    image: temporalio/ui:2.31.2
+    restart: always
+    depends_on:
+      temporal:
+        condition: service_started
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: ${TEMPORAL_CORS_ORIGINS:-http://localhost:8088}
+    ports:
+      - "${TEMPORAL_UI_PORT:-8088}:8080"
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_USER: ${REDIS_USER}
+      REDIS_USER_PASSWORD: ${REDIS_USER_PASSWORD}
+    volumes:
+      - redisdata:/data
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p /usr/local/etc/redis &&
+        echo "bind 0.0.0.0" > /usr/local/etc/redis/redis.conf &&
+        echo "appendonly yes" >> /usr/local/etc/redis/redis.conf &&
+        echo "appendfsync everysec" >> /usr/local/etc/redis/redis.conf &&
+        echo "user default off -@all" > /usr/local/etc/redis/users.acl &&
+        echo "user $REDIS_USER on >$REDIS_USER_PASSWORD ~* +@all" >> /usr/local/etc/redis/users.acl &&
+        exec redis-server /usr/local/etc/redis/redis.conf --aclfile /usr/local/etc/redis/users.acl
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --user \"$$REDIS_USER\" --pass \"$$REDIS_USER_PASSWORD\" --no-auth-warning ping | grep -qx PONG"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  beanstalk:
+    image: touchify/beanstalkd
+    restart: always
+    volumes:
+      - beanstalkdata:/var/cache/beanstalkd
+
+  minio:
+    image: bitnamilegacy/minio:2025.4.22-debian-12-r1
+    restart: always
+    user: root
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_DATA_DIR: /data
+      MINIO_API_PORT_NUMBER: 9000
+      MINIO_CONSOLE_PORT_NUMBER: 9001
+      MINIO_SERVER_HOST: 0.0.0.0
+      MINIO_CONSOLE_HOST: 0.0.0.0
+      MINIO_DEFAULT_BUCKETS: ${MEDIATEKA_BUCKET}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "/opt/bitnami/minio-client/bin/mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  minio-init:
+    image: bitnamilegacy/minio:2025.4.22-debian-12-r1
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MC_CONFIG_DIR: /tmp/.mc
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MEDIATEKA_BUCKET: ${MEDIATEKA_BUCKET}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        MC=/opt/bitnami/minio-client/bin/mc
+        "$$MC" alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        "$$MC" mb --ignore-existing "local/$$MEDIATEKA_BUCKET"
+
+  centrifugo:
+    image: centrifugo/centrifugo:v5
+    restart: always
+    volumes:
+      - ./config/centrifugo.json:/centrifugo/config.json:ro
+    command: centrifugo -c config.json
+    ports:
+      - "${UNITMAN_CENTRIFUGO_PORT:-8000}:8000"
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+
+  # Реестр образов для раннера: pull-through Docker Hub и кеш слоёв.
+  unitman-registry:
+    image: registry:2.8.3
+    restart: always
+    ports:
+      - "${UNITMAN_REGISTRY_PUBLIC_PORT:-5000}:5000"
+    volumes:
+      - registrydata:/var/lib/registry
+      - ./config/registry.yml:/etc/docker/registry/config.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5000/v2/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # One-shot миграции: запускается install.sh и upgrade.
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["php", "bin/console", "doctrine:migrations:migrate", "--no-interaction", "--all-or-nothing"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    <<: *backend
+    command: ["rr", "serve", "-c", ".rr.http.yaml"]
+    environment:
+      TEMPORAL_CLI_ADDRESS: temporal:7233
+      TEMPORAL_WORKER_QUEUE: unitman-mono-queue
+      RR_RPC: tcp://127.0.0.1:6001
+      RUNNER_SECRET_MASTER_KEY: ${RUNNER_SECRET_MASTER_KEY:-}
+    ports:
+      - "${UNITMAN_API_PORT:-8082}:8080"
+    depends_on:
+      temporal:
+        condition: service_started
+
+  web-worker:
+    <<: *backend
+    command: ["rr", "serve", "-c", ".rr.worker.yaml"]
+    environment:
+      TEMPORAL_CLI_ADDRESS: temporal:7233
+      TEMPORAL_WORKER_QUEUE: unitman-mono-queue
+      RR_RPC: tcp://127.0.0.1:6002
+      RUNNER_SECRET_MASTER_KEY: ${RUNNER_SECRET_MASTER_KEY:-}
+    depends_on:
+      temporal:
+        condition: service_started
+
+  web-temporal:
+    <<: *backend
+    command: ["rr", "serve", "-c", ".rr.temporal.yaml"]
+    environment:
+      TEMPORAL_CLI_ADDRESS: temporal:7233
+      TEMPORAL_WORKER_QUEUE: unitman-mono-queue
+      RR_RPC: tcp://127.0.0.1:6003
+      RUNNER_SECRET_MASTER_KEY: ${RUNNER_SECRET_MASTER_KEY:-}
+    depends_on:
+      temporal:
+        condition: service_started
+
+  front:
+    image: __IMAGE_PREFIX__/front:__VERSION__
+    restart: always
+    depends_on:
+      web:
+        condition: service_started
+    environment:
+      VITE_API_HOST: ${VITE_API_HOST}
+      VITE_CENTRIFUGE_HOST: ${VITE_CENTRIFUGE_HOST}
+    ports:
+      - "${UNITMAN_FRONT_PORT:-80}:80"
+
+volumes:
+  pgdata:
+  temporal-pgdata:
+  redisdata:
+  beanstalkdata:
+  miniodata:
+  registrydata:
+
+networks:
+  default:
+    name: unitman_default

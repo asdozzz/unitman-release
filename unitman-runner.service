@@ -1,0 +1,17 @@
+[Unit]
+Description=Unitman runner
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/unitman
+Environment=UNITMAN_HOME=/opt/unitman
+ExecStart=/opt/unitman/unitman-runner start --foreground
+Restart=always
+RestartSec=5
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
