@@ -206,6 +206,27 @@ else
     env_set UNITMAN_IMAGE_PREFIX "$PREFIX"
 fi
 
+# Centrifugo secrets: generate once and never overwrite existing values.
+# Only Centrifugo keys belong here; APP_SECRET, JWT and other application
+# secrets are owned by the application security workstream. Values are never
+# printed, and the file is kept at 600.
+ensure_env_secret() {
+    key=$1
+    [ -n "$(env_get "$key")" ] || env_set "$key" "$(openssl rand -hex 32)"
+}
+ensure_env_secret CENTRIFUGO_API_KEY
+ensure_env_secret CENTRIFUGO_SECRET
+
+# The Centrifugo container fails closed on an empty allowlist. Installs created
+# before WS-7 do not have this key, so seed a safe localhost-only value; the
+# operator must replace it with the real frontend origin.
+if [ -z "$(env_get CENTRIFUGO_ALLOWED_ORIGINS)" ]; then
+    env_set CENTRIFUGO_ALLOWED_ORIGINS "http://localhost"
+    log "CENTRIFUGO_ALLOWED_ORIGINS не задан: временно установлен http://localhost. Укажите реальные origin фронта в $ENV_FILE."
+fi
+
+chmod 600 "$ENV_FILE"
+
 # JWT-ключи монтируются в контейнеры и не попадают в образ.
 if [ ! -f secrets/jwt/private.pem ]; then
     log "Генерирую JWT-ключи в secrets/jwt"

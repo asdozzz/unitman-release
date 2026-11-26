@@ -128,6 +128,43 @@ curl -fsS http://127.0.0.1:8082/api/runner/list || true
 - Перед обновлением проверяется свободное место: не меньше 3× размера БД плюс
   2 ГБ.
 
+## Сетевой доступ и Centrifugo
+
+### Порты
+
+Порты Temporal (`7233`), Temporal UI (`8088`), MinIO (`9000`/`9001`) и
+Centrifugo (`8000`) по умолчанию биндятся только на loopback (`127.0.0.1`).
+Bind host переопределяется переменными `TEMPORAL_BIND_HOST`,
+`TEMPORAL_UI_BIND_HOST`, `MINIO_BIND_HOST`, `MINIO_CONSOLE_BIND_HOST` и
+`CENTRIFUGO_BIND_HOST`.
+
+- `127.0.0.1` (по умолчанию) — доступ только с этого хоста. Раннер, браузер и
+  внутренние сервисы используют имена и порты compose-сети, поэтому
+  межсервисная связность не меняется.
+- Внешний доступ — через reverse proxy (nginx/traefik) на том же хосте: прокси
+  слушает 443, контейнеры остаются на loopback.
+- `0.0.0.0` — явный opt-in. Используйте только за файрволом/прокси, которым вы
+  управляете.
+
+### Centrifugo
+
+`install.sh` генерирует `CENTRIFUGO_API_KEY` и `CENTRIFUGO_SECRET`
+(`openssl rand -hex 32`) один раз и не перезаписывает существующие значения.
+Секреты передаются в контейнер через окружение и не хранятся в
+`config/centrifugo.json`.
+
+`CENTRIFUGO_ALLOWED_ORIGINS` — обязательный список origin фронта через запятую
+(например `https://app.example.com`). Контейнер не запустится, если список
+пуст или содержит `*`. Анонимные подключения, клиентская публикация и
+admin-интерфейс отключены.
+
+Проверка после установки:
+
+```sh
+docker compose --env-file .env -f compose.backend.yaml config >/dev/null
+docker compose --env-file .env -f compose.backend.yaml logs centrifugo | tail
+```
+
 ## Сервер 2: раннер
 
 Требования: Docker, `sysbox-runc`, доступ к API, Temporal и реестру сервера 1.

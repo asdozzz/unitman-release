@@ -81,7 +81,9 @@ services:
       POSTGRES_SEEDS: temporal-postgres
       BIND_ON_IP: 0.0.0.0
     ports:
-      - "${UNITMAN_TEMPORAL_PUBLIC_PORT:-7233}:7233"
+      # Loopback by default. Set TEMPORAL_BIND_HOST=0.0.0.0 only as an explicit
+      # opt-in behind a firewall/reverse proxy.
+      - "${TEMPORAL_BIND_HOST:-127.0.0.1}:${UNITMAN_TEMPORAL_PUBLIC_PORT:-7233}:7233"
     healthcheck:
       test: ["CMD", "nc", "-z", "localhost", "7233"]
       interval: 10s
@@ -100,7 +102,8 @@ services:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: ${TEMPORAL_CORS_ORIGINS:-http://localhost:8088}
     ports:
-      - "${TEMPORAL_UI_PORT:-8088}:8080"
+      # Loopback by default; opt in to external exposure explicitly.
+      - "${TEMPORAL_UI_BIND_HOST:-127.0.0.1}:${TEMPORAL_UI_PORT:-8088}:8080"
 
   redis:
     image: redis:7-alpine
@@ -147,8 +150,9 @@ services:
       MINIO_CONSOLE_HOST: 0.0.0.0
       MINIO_DEFAULT_BUCKETS: ${MEDIATEKA_BUCKET}
     ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      # Loopback by default; opt in to external exposure explicitly.
+      - "${MINIO_BIND_HOST:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_BIND_HOST:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - miniodata:/data
     healthcheck:
@@ -183,9 +187,19 @@ services:
     restart: always
     volumes:
       - ./config/centrifugo.json:/centrifugo/config.json:ro
-    command: centrifugo -c config.json
+      - ./config/centrifugo-entrypoint.sh:/centrifugo-entrypoint.sh:ro
+    # The entrypoint renders the origin allowlist and refuses to start when any
+    # required value is missing; secrets are passed through Centrifugo's own
+    # environment variables and never written to the config file.
+    entrypoint: ["/bin/sh", "/centrifugo-entrypoint.sh"]
+    command: ["-c", "/tmp/centrifugo.json"]
+    environment:
+      UNITMAN_CENTRIFUGO_SECRET: ${CENTRIFUGO_SECRET:-}
+      UNITMAN_CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY:-}
+      UNITMAN_CENTRIFUGO_ALLOWED_ORIGINS: ${CENTRIFUGO_ALLOWED_ORIGINS:-}
     ports:
-      - "${UNITMAN_CENTRIFUGO_PORT:-8000}:8000"
+      # Loopback by default; opt in to external exposure explicitly.
+      - "${CENTRIFUGO_BIND_HOST:-127.0.0.1}:${UNITMAN_CENTRIFUGO_PORT:-8000}:8000"
     ulimits:
       nofile:
         soft: 65535
