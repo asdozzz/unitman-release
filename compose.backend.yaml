@@ -1,11 +1,12 @@
 # Сервер 1: бэкенд и фронт.
 # Образы и версия подставляются release-workflow:
-#   __IMAGE_PREFIX__ -> ghcr.io/<owner>/unitman
+#   __IMAGE_PREFIX__ -> ghcr.io/<owner>
 #   __VERSION__      -> vX.Y.Z
+# Имена образов: <owner>/unitman-backend, <owner>/unitman-front.
 name: unitman
 
 x-backend: &backend
-  image: __IMAGE_PREFIX__/backend:__VERSION__
+  image: __IMAGE_PREFIX__/unitman-backend:__VERSION__
   restart: always
   user: root
   env_file:
@@ -247,7 +248,7 @@ services:
         condition: service_started
 
   front:
-    image: __IMAGE_PREFIX__/front:__VERSION__
+    image: __IMAGE_PREFIX__/unitman-front:__VERSION__
     restart: always
     depends_on:
       web:

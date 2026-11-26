@@ -95,7 +95,7 @@ if [ -n "${UNITMAN_VERSION:-}" ] && [ -n "${UNITMAN_IMAGE_PREFIX:-}" ]; then
         sleep 2
     done
     for image in unit ide; do
-        SRC="${UNITMAN_IMAGE_PREFIX}/${image}:${UNITMAN_VERSION}"
+        SRC="${UNITMAN_IMAGE_PREFIX}/unitman-${image}:${UNITMAN_VERSION}"
         DST="${REGISTRY}/unitman/${image}:${UNITMAN_VERSION}"
         echo "Публикую $SRC -> $DST"
         docker pull "$SRC"
