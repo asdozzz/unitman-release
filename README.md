@@ -165,6 +165,26 @@ docker compose --env-file .env -f compose.backend.yaml config >/dev/null
 docker compose --env-file .env -f compose.backend.yaml logs centrifugo | tail
 ```
 
+## Реестр образов: доступ и экспозиция
+
+`unitman-registry` (`registry:2.8.3` + `config/registry.yml`) — pull-through
+кеш Docker Hub для раннера. Публикуемый порт по умолчанию привязан к loopback:
+
+```yaml
+ports:
+  - "${UNITMAN_REGISTRY_BIND_HOST:-127.0.0.1}:${UNITMAN_REGISTRY_PUBLIC_PORT:-5000}:5000"
+```
+
+Так реестр доступен только с самого сервера 1. Раннер обращается к нему через
+reverse proxy (предпочтительно) или через `UNITMAN_REGISTRY_PUBLIC_ADDRESS`,
+указывающий на этот прокси.
+
+Если прямой доступ всё же нужен, задайте в `.env`
+`UNITMAN_REGISTRY_BIND_HOST=0.0.0.0` — это явный opt-in. Перед публичным
+открытием проверьте `config/registry.yml`: аутентификация там не настроена, а
+`storage.delete.enabled: true` разрешает удаление манифестов. Не выставляйте
+реестр в интернет без аутентификации (`htpasswd`/token) и TLS-прокси.
+
 ## Сервер 2: раннер
 
 Требования: Docker, `sysbox-runc`, доступ к API, Temporal и реестру сервера 1.
