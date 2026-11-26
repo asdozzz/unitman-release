@@ -277,6 +277,8 @@ services:
     environment:
       VITE_API_HOST: ${VITE_API_HOST}
       VITE_CENTRIFUGE_HOST: ${VITE_CENTRIFUGE_HOST}
+      # Пусто = entry.sh выведет connect-src из VITE_API_HOST/VITE_CENTRIFUGE_HOST.
+      CSP_CONNECT_SRC: ${CSP_CONNECT_SRC:-}
     ports:
       - "${UNITMAN_FRONT_PORT:-80}:80"
 
