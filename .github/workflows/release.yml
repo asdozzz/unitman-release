@@ -1,0 +1,218 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Версия релиза, например v1.2.3"
+        required: true
+        type: string
+      ref:
+        description: "Ветка или тег в репозиториях исходников"
+        required: true
+        default: master
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ${{ github.repository_owner }}/unitman
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Проверить формат версии
+        run: |
+          if ! printf '%s' "${{ inputs.version }}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::Версия должна быть в формате vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+
+  images:
+    needs: validate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: backend
+            repository: unitman
+            context: source
+            dockerfile: source/Dockerfile.dist
+          - name: front
+            repository: unitman-front
+            context: source
+            dockerfile: source/Dockerfile
+          - name: unit
+            repository: unitman-runner
+            context: source
+            dockerfile: source/Dockerfile.Dind
+          - name: ide
+            repository: unitman-runner
+            context: source/temporal/activity/unit/docker-dind/ide
+            dockerfile: source/temporal/activity/unit/docker-dind/ide/Dockerfile
+    steps:
+      - name: Получить токен GitHub App
+        id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: unitman,unitman-front,unitman-runner
+
+      - name: Checkout ${{ matrix.repository }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/${{ matrix.repository }}
+          ref: ${{ inputs.ref }}
+          token: ${{ steps.app.outputs.token }}
+          path: source
+
+      - name: Login в GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: x-access-token
+          password: ${{ steps.app.outputs.token }}
+
+      - name: Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Собрать и отправить ${{ matrix.name }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.name }}:${{ inputs.version }}
+          labels: |
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=unitman-${{ matrix.name }}
+
+  runner:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Получить токен GitHub App
+        id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: unitman-runner
+
+      - name: Checkout unitman-runner
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/unitman-runner
+          ref: ${{ inputs.ref }}
+          token: ${{ steps.app.outputs.token }}
+          path: unitman-runner
+
+      - name: Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: unitman-runner/go.mod
+          cache-dependency-path: unitman-runner/go.sum
+
+      - name: Собрать бинарь раннера
+        working-directory: unitman-runner
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -trimpath \
+            -ldflags "-s -w \
+              -X runner/config.BuildVersion=${{ inputs.version }} \
+              -X runner/config.BuildCommit=${{ github.sha }} \
+              -X runner/config.BuildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+              -X runner/config.UnitImageTag=${{ inputs.version }} \
+              -X runner/config.UnitImageRepository=unitman/unit \
+              -X runner/config.IdeImageRepository=unitman/ide" \
+            -o dist/unitman-runner .
+          tar -C dist -czf "unitman-runner_${{ inputs.version }}_linux_amd64.tar.gz" unitman-runner
+
+      - name: Загрузить артефакт
+        uses: actions/upload-artifact@v4
+        with:
+          name: runner
+          path: unitman-runner/unitman-runner_*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [images, runner]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout unitman-release
+        uses: actions/checkout@v4
+
+      - name: Скачать бинарь раннера
+        uses: actions/download-artifact@v4
+        with:
+          name: runner
+          path: dist
+
+      - name: Собрать манифесты
+        run: |
+          set -eu
+          VERSION="${{ inputs.version }}"
+          IMAGE_PREFIX="ghcr.io/${{ github.repository_owner }}/unitman"
+
+          sed -e "s|__VERSION__|${VERSION}|g" -e "s|__IMAGE_PREFIX__|${IMAGE_PREFIX}|g" \
+            compose.backend.yaml > dist/compose.backend.yaml
+          sed -e "s|__VERSION__|${VERSION}|g" -e "s|__IMAGE_PREFIX__|${IMAGE_PREFIX}|g" \
+            compose.runner.yaml > dist/compose.runner.yaml
+
+          sed -e "s|__VERSION__|${VERSION}|g" -e "s|__IMAGE_PREFIX__|${IMAGE_PREFIX}|g" \
+            .env.example > dist/.env.example
+          cp install.sh dist/install.sh
+          cp install-runner.sh dist/install-runner.sh
+          cp unitman-runner.service dist/unitman-runner.service
+          cp -r config dist/config
+          cp -r runner dist/runner
+
+          chmod +x dist/install.sh dist/install-runner.sh
+          tar -C dist -czf "dist/unitman-release_${VERSION}.tar.gz" \
+            compose.backend.yaml compose.runner.yaml .env.example install.sh \
+            install-runner.sh unitman-runner.service config runner
+
+          cd dist
+          sha256sum compose.backend.yaml compose.runner.yaml .env.example install.sh \
+            install-runner.sh "unitman-runner_${VERSION}_linux_amd64.tar.gz" \
+            "unitman-release_${VERSION}.tar.gz" > checksums.txt
+          cat checksums.txt
+
+      - name: Проверить compose
+        run: |
+          set -eu
+          cp dist/.env.example dist/.env
+          docker compose -f dist/compose.backend.yaml config --quiet
+          docker compose -f dist/compose.runner.yaml config --quiet
+          rm -f dist/.env
+
+      - name: Создать GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          name: Unitman ${{ inputs.version }}
+          generate_release_notes: true
+          files: |
+            dist/compose.backend.yaml
+            dist/compose.runner.yaml
+            dist/.env.example
+            dist/install.sh
+            dist/install-runner.sh
+            dist/unitman-runner.service
+            dist/checksums.txt
+            dist/unitman-release_${{ inputs.version }}.tar.gz
+            dist/unitman-runner_${{ inputs.version }}_linux_amd64.tar.gz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
