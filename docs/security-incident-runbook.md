@@ -37,10 +37,10 @@ Prerequisites:
    Never `cat` an env file, `runner.log` or `.git/config`.
 4. **`--apply` is destructive.** Every mutating script path is gated. Take a
    backup (or confirm PITR) first. `clean-logs` and `purge-ai-chat` delete data.
-5. **Do not rewrite historical event payloads in place.** Old event-store rows
-   are corrected through a forward migration with upcasting (WS-2), exactly
-   like [`Version20261124150000`](../../unitman/src/Unitman/Migrations/Version20261124150000.php)
-   does for legacy `proxyHost`. Snapshot before any rewrite.
+5. **Do not rewrite historical event payloads in place.** WS-2 legacy support
+   (upcaster + migration) has been removed. The test database is recreated from
+   the current migrations; for real data, restore from backup and re-add repo
+   credentials through the UI. Never edit historical payloads by hand.
 6. **History rewrite is a separate, coordinated decision.** `git filter-repo`
    or BFG requires a force-push and every clone to re-clone. Rotation already
    makes old values worthless; history rewrite is optional hygiene.
@@ -53,7 +53,7 @@ Prerequisites:
 
 | # | Asset | Location (verified) | Revoke / rotate | Purge copy | Verify |
 |---|-------|---------------------|-----------------|------------|--------|
-| 1 | Repo PATs in plaintext | `repo_list.payload.token`; `unitman_event_store.payload.payload.token` for `RepoWasAdded` / `CredentialsOfRepoWasChanged` | Revoke PAT at GitHub/GitLab, issue new, re-add via UI | After WS-2: `scrub-repo-list`; event store via WS-2 upcasting migration | `repo_list`/event-store token counts = 0, `tokenCipher` present |
+| 1 | Repo PATs in plaintext (legacy) | Old `repo_list.payload.token`; old `unitman_event_store` payloads | Revoke PAT at GitHub/GitLab, issue new, re-add via UI | Recreate test DB from current migrations; for real data restore from backup and re-add | `repo_list`/event-store tokens absent; `tokenCipher` present |
 | 2 | Credentials in clone URLs | Temporal activity payloads `StorageUrl`; runner containers; `docker-dind` sync scripts | Revoke PAT, re-issue; WS-4 redaction already stops new leaks | Terminate/purge Temporal workflows (or DB-level, HIGH RISK); runner maintenance | `StorageUrl` userinfo count = 0 |
 | 3 | Logs with `StorageUrl` | `unitman-runner/runner.log`; Docker JSON logs; aggregator archives | n/a | `clean-logs --apply`; Docker log truncate; aggregator delete | `grep -l` count = 0 |
 | 4 | PAT in git remote | `unitman-runner/.git/config` `remote.origin.url` | Revoke PAT | `strip-git-remote --apply` | `git remote -v` masked, no userinfo |
@@ -220,10 +220,11 @@ vendor guidance; never delete rows piecemeal. Prefer terminate + retention.
 ./scripts/security-cleanup.sh check-temporal   # read-only probe / hints
 ```
 
-### 5.3 `repo_list` plaintext scrub (after WS-2)
+### 5.3 `repo_list` plaintext scrub (legacy rows only)
 
-Precondition: WS-2 has deployed and backfilled `tokenCipher`/`tokenHint`.
-The script refuses to strip `token` if any row still lacks `tokenCipher`.
+The current schema has no plaintext `token`. This step is only for rows restored
+from a pre-WS-2 backup. The script refuses to strip `token` if any row still
+lacks `tokenCipher`; prefer recreating the test DB instead.
 
 ```sh
 ./scripts/security-cleanup.sh scan
@@ -231,18 +232,17 @@ The script refuses to strip `token` if any row still lacks `tokenCipher`.
 ./scripts/security-cleanup.sh --apply scrub-repo-list  # after backup
 ```
 
-### 5.4 Event store (WS-2 re-encryption, never in-place editing)
+### 5.4 Event store (no legacy upcasting)
 
 `unitman_event_store.payload` is EventSauce envelope JSON:
-`{"headers": {...}, "payload": {...fields...}}`. Old `RepoWasAdded` /
-`CredentialsOfRepoWasChanged` rows still contain plaintext `token`.
+`{"headers": {...}, "payload": {...fields...}}`. WS-2 legacy support was
+removed: there is no upcaster and no forward re-encryption migration.
 
-1. Snapshot the table (`pg_dump -t unitman_event_store ...`).
-2. Deploy the WS-2 forward migration that adds encrypted fields and upcasts
-   historical payloads (same pattern as `Version20261124150000`).
-3. Verify: token-key count = 0, `tokenCipher` present, and rows still
-   deserialize with the current serializer.
-4. Do **not** edit old migration files; add a new one.
+1. For the test environment: drop/recreate the schema from current migrations.
+2. For real data: restore from a pre-incident backup and re-add repository
+   credentials through the UI.
+3. Verify: no `token` key in repo events, only `token_cipher`/`token_hint`.
+4. Do **not** edit historical payloads or old migration files by hand.
 
 ### 5.5 AI chat
 

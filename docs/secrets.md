@@ -74,7 +74,9 @@ General rules:
 ## RUNNER_SECRET_MASTER_KEY
 
 - **Purpose:** root key for deterministic per-runner secrets:
-  `secret = HMAC-SHA256(runnerId, RUNNER_SECRET_MASTER_KEY)`.
+  `secret = HMAC-SHA256(runnerId, RUNNER_SECRET_MASTER_KEY)`. The same
+  per-runner secret derives the AES-256-GCM key for hidden unit variables
+  through HKDF (`unitman-unit-variables-v1`); plaintext never enters Temporal.
 - **Consumers:** PHP `RunnerSecretGenerator` (registration, callbacks) and the
   Go edge `progress` gateway (signature verification). The same value must be
   present in both environments.
@@ -95,7 +97,10 @@ General rules:
 
 - **Purpose:** AES-256-GCM master key encrypting per-user OpenCode API
   credentials in the database. Must be base64 of 32 raw bytes.
-- **Consumers:** Account/OpenCode credential encryption adapter (PHP backend).
+- **Consumers:** `App\Account\Infra\Adapter\OpenSslShifr`, which receives it via
+  the `Secrets` module (`KeyPurpose::OPENCODE_CREDENTIALS` →
+  `EncryptionKeyProvider`), not via direct env access.
+- **Health:** included in `app:secrets:health` required names.
 - **Generate:** `openssl rand -base64 32` (also done by `install.sh`).
 - **Rotate:** there is no online re-encryption; generate a new key, update
   `.env`, restart backend, then users re-enter their API keys.
@@ -143,8 +148,6 @@ General rules:
 
 ## Relation to `APP_SECRET` in the PHP runner fallback
 
-`App\Runner\Business\Utils\RunnerSecretGenerator` still supports a legacy
-`APP_SECRET` fallback when `RUNNER_SECRET_MASTER_KEY` is blank. Always set an
-explicit `RUNNER_SECRET_MASTER_KEY`; the fallback exists only for old
-deployments and makes `APP_SECRET` rotation unexpectedly invalidate runner
-secrets.
+The PHP `APP_SECRET` fallback has been removed. `RunnerSecretGenerator` reads
+`RUNNER_SECRET_MASTER_KEY` through `EncryptionKeyProvider` and fails closed when
+it is blank. Always set an explicit `RUNNER_SECRET_MASTER_KEY`.
