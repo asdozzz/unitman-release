@@ -121,6 +121,31 @@ General rules:
 - **Order:** notify users → generate → update `.env` → restart backend → users
   re-add tokens.
 
+## MAIL_SETTINGS_KEY
+
+> Configuration and runtime behavior of admin SMTP settings are documented in
+> the «Настройка почты из административного интерфейса» section of
+> `unitman/docs/email-verification-oauth.md`.
+
+- **Purpose:** AES-256-GCM master key encrypting the SMTP password stored in
+  the `system_mail_settings` singleton. Must be base64 of 32 raw bytes.
+- **Consumers:** `App\Settings\Infra\Adapter\OpenSslShifrParolyaPochty`, which
+  receives it through the `Secrets` module (`KeyPurpose::MAIL_SETTINGS` →
+  `EncryptionKeyProvider`), never via direct env access.
+- **Health:** included in `app:secrets:health` required names, so the command
+  fails with `MISSING`/`INVALID` while the key is absent or malformed.
+- **Generate:** `openssl rand -base64 32` (also done by `install.sh`).
+- **Format:** the ciphertext is `base64(nonce[12] || tag[16] || ciphertext)`.
+  The AAD is fixed at `system_mail_settings:1:password`; changing it or the
+  singleton row id makes stored passwords undecryptable.
+- **Rotate:** there is no online re-encryption; generate a new key, update
+  `.env`, restart backend, then re-enter the SMTP password in `/admin/mail`.
+- **Blast radius:** the stored DB SMTP password becomes undecryptable. Emptying
+  the value disables saving/using DB mail settings; `MAILER_DSN` remains the
+  fallback transport.
+- **Order:** generate → update `.env` → restart backend → re-enter the SMTP
+  password or reset DB mail settings.
+
 ## CENTRIFUGO_API_KEY
 
 - **Purpose:** server-to-server HTTP API key used by the backend/edge to publish

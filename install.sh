@@ -215,6 +215,7 @@ ensure_env_secret TEMPORAL_DB_PASSWORD
 ensure_env_secret RUNNER_SECRET_MASTER_KEY
 ensure_env_secret_b64 OPENCODE_CREDENTIALS_KEY
 ensure_env_secret_b64 LICHNIY_TOKEN_CREDENTIALS_KEY
+ensure_env_secret_b64 MAIL_SETTINGS_KEY
 ensure_env_secret CENTRIFUGO_API_KEY
 ensure_env_secret CENTRIFUGO_SECRET
 

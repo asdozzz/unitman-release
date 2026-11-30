@@ -132,8 +132,14 @@ Rotate, one at a time, per [`docs/secrets.md`](secrets.md):
 - `OAUTH_STATE_SECRET`
 - `DB_PASS`, `REDIS_USER_PASSWORD`, `MINIO_ROOT_PASSWORD`, `TEMPORAL_DB_PASSWORD`
 - `RUNNER_SECRET_MASTER_KEY` (then re-init every runner with `runner init`)
-- `OPENCODE_CREDENTIALS_KEY`, `LICHNIY_TOKEN_CREDENTIALS_KEY`
+- `OPENCODE_CREDENTIALS_KEY`, `LICHNIY_TOKEN_CREDENTIALS_KEY`, `MAIL_SETTINGS_KEY`
 - `CENTRIFUGO_API_KEY`, `CENTRIFUGO_SECRET`
+
+For `MAIL_SETTINGS_KEY`, rotate per [`docs/secrets.md`](secrets.md#mail_settings_key):
+generate a new base64 32-byte key, restart the backend, then re-enter the SMTP
+password in `/admin/mail` (stored passwords become undecryptable, no automatic
+re-encryption). See also the «Настройка почты из административного интерфейса»
+section of `unitman/docs/email-verification-oauth.md`.
 
 Generate with `openssl rand -hex 32` (or `-base64 32` for AES keys), update
 `.env` (mode `600`), restart the affected services. Never paste values into
