@@ -295,8 +295,11 @@ if [ "$i" -ge 60 ]; then
     die "API не ответил за 120 секунд. Проверьте: docker compose --env-file $ENV_FILE -f $COMPOSE_FILE logs"
 fi
 
-# Раннер берёт образы юнита и IDE из локального реестра бэкенда.
-# Копируем их из GHCR в unitman-registry под именами, которые ждёт раннер.
+# Пробуем положить предсобранные образы юнита, IDE и workspace в локальный
+# реестр бэкенда. Локальный реестр — pull-through proxy Docker Hub и может
+# не принимать push (405); в этом случае образы остаются в GHCR, откуда
+# раннер тянет их напрямую (config.ImagePrefix). Поэтому копирование —
+# best-effort и не прерывает установку.
 REGISTRY_PORT=$(env_get UNITMAN_REGISTRY_PUBLIC_PORT)
 : "${REGISTRY_PORT:=5000}"
 REGISTRY="127.0.0.1:${REGISTRY_PORT}"
@@ -307,13 +310,18 @@ until curl -fsS "http://${REGISTRY}/v2/" >/dev/null 2>&1; do
     sleep 2
 done
 
-for image in unit ide; do
+for image in unit ide workspace workspace-ide; do
     SRC="${PREFIX}/unitman-${image}:${RESOLVED}"
     DST="${REGISTRY}/unitman/${image}:${RESOLVED}"
     log "Публикую $SRC -> $DST"
-    docker pull "$SRC"
-    docker tag "$SRC" "$DST"
-    docker push "$DST"
+    if docker pull "$SRC" \
+        && docker tag "$SRC" "$DST" \
+        && docker push "$DST"; then
+        :
+    else
+        log "  пропущено: реестр $REGISTRY не принимает push;"
+        log "  раннер берёт образ напрямую из ${PREFIX}"
+    fi
 done
 
 log "Готово: $RESOLVED"
