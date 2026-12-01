@@ -20,15 +20,18 @@
    - `min_runner_version` — минимальная совместимая версия раннера.
 3. Дождаться зелёного workflow: соберутся образы `ghcr.io/<owner>/unitman-*`,
    OCI-релиз `ghcr.io/<owner>/unitman-release:<version>` и GitHub Release.
-4. Выдать клиенту доступ к репозиторию, pull-токен GHCR и доступ к
-   `ghcr.io/<owner>/unitman-release`.
+4. Образы раннера (`unitman-unit`, `unitman-ide`, `unitman-workspace`,
+   `unitman-workspace-ide`) сделать публичными — раннер тянет их без
+   `docker login`. `unitman-backend` и `unitman-front` остаются приватными:
+   клиенту выдаётся pull-токен GHCR для сервера backend.
 
 ## Что публикуется
 
 | Артефакт | Где | Назначение |
 | --- | --- | --- |
-| `unitman-backend`, `unitman-front`, `unitman-unit`, `unitman-ide` | GHCR, тег `vX.Y.Z` | образы приложения, тег не перезаписывается |
-| `unitman-release` | GHCR, теги `vX.Y.Z`, `X`, `X.Y`, `stable`/`rc` | манифесты, скрипты, `release.json`, `checksums.txt`, бинарь раннера |
+| `unitman-backend`, `unitman-front` | GHCR **private**, тег `vX.Y.Z` | образы приложения, тег не перезаписывается |
+| `unitman-unit`, `unitman-ide`, `unitman-workspace`, `unitman-workspace-ide` | GHCR **public**, тег `vX.Y.Z` | образы раннера, тянутся без `docker login` |
+| `unitman-release` | GHCR **public** (рекомендуется), теги `vX.Y.Z`, `X`, `X.Y`, `stable`/`rc` | манифесты, скрипты, `release.json`, `checksums.txt`, бинарь раннера |
 | GitHub Release | тег `vX.Y.Z` | те же файлы по отдельности и `unitman-release_vX.Y.Z.tar.gz` для offline |
 | `unitman-runner_*_linux_amd64.tar.gz` | GitHub Release | offline-установка раннера |
 
@@ -127,6 +130,63 @@ curl -fsS http://127.0.0.1:8082/api/runner/list || true
   выгрузки за пределы хоста, например `BACKUP_POST_CMD="rclone copy"`.
 - Перед обновлением проверяется свободное место: не меньше 3× размера БД плюс
   2 ГБ.
+
+## Сетевой доступ и Centrifugo
+
+### Порты
+
+Порты Temporal (`7233`), Temporal UI (`8088`), MinIO (`9000`/`9001`) и
+Centrifugo (`8000`) по умолчанию биндятся только на loopback (`127.0.0.1`).
+Bind host переопределяется переменными `TEMPORAL_BIND_HOST`,
+`TEMPORAL_UI_BIND_HOST`, `MINIO_BIND_HOST`, `MINIO_CONSOLE_BIND_HOST` и
+`CENTRIFUGO_BIND_HOST`.
+
+- `127.0.0.1` (по умолчанию) — доступ только с этого хоста. Раннер, браузер и
+  внутренние сервисы используют имена и порты compose-сети, поэтому
+  межсервисная связность не меняется.
+- Внешний доступ — через reverse proxy (nginx/traefik) на том же хосте: прокси
+  слушает 443, контейнеры остаются на loopback.
+- `0.0.0.0` — явный opt-in. Используйте только за файрволом/прокси, которым вы
+  управляете.
+
+### Centrifugo
+
+`install.sh` генерирует `CENTRIFUGO_API_KEY` и `CENTRIFUGO_SECRET`
+(`openssl rand -hex 32`) один раз и не перезаписывает существующие значения.
+Секреты передаются в контейнер через окружение и не хранятся в
+`config/centrifugo.json`.
+
+`CENTRIFUGO_ALLOWED_ORIGINS` — обязательный список origin фронта через запятую
+(например `https://app.example.com`). Контейнер не запустится, если список
+пуст или содержит `*`. Анонимные подключения, клиентская публикация и
+admin-интерфейс отключены.
+
+Проверка после установки:
+
+```sh
+docker compose --env-file .env -f compose.backend.yaml config >/dev/null
+docker compose --env-file .env -f compose.backend.yaml logs centrifugo | tail
+```
+
+## Реестр образов: доступ и экспозиция
+
+`unitman-registry` (`registry:2.8.3` + `config/registry.yml`) — pull-through
+кеш Docker Hub для раннера. Публикуемый порт по умолчанию привязан к loopback:
+
+```yaml
+ports:
+  - "${UNITMAN_REGISTRY_BIND_HOST:-127.0.0.1}:${UNITMAN_REGISTRY_PUBLIC_PORT:-5000}:5000"
+```
+
+Так реестр доступен только с самого сервера 1. Раннер обращается к нему через
+reverse proxy (предпочтительно) или через `UNITMAN_REGISTRY_PUBLIC_ADDRESS`,
+указывающий на этот прокси.
+
+Если прямой доступ всё же нужен, задайте в `.env`
+`UNITMAN_REGISTRY_BIND_HOST=0.0.0.0` — это явный opt-in. Перед публичным
+открытием проверьте `config/registry.yml`: аутентификация там не настроена, а
+`storage.delete.enabled: true` разрешает удаление манифестов. Не выставляйте
+реестр в интернет без аутентификации (`htpasswd`/token) и TLS-прокси.
 
 ## Сервер 2: раннер
 

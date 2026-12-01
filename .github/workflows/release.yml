@@ -86,6 +86,14 @@ jobs:
             repository: unitman-runner
             context: source/temporal/activity/unit/docker-dind/ide
             dockerfile: source/temporal/activity/unit/docker-dind/ide/Dockerfile
+          - name: workspace
+            repository: unitman-runner
+            context: source/temporal/activity/workspace/docker-dind
+            dockerfile: source/temporal/activity/workspace/docker-dind/Dockerfile.temp
+          - name: workspace-ide
+            repository: unitman-runner
+            context: source/temporal/activity/workspace/docker-dind/ide
+            dockerfile: source/temporal/activity/workspace/docker-dind/ide/Dockerfile
     steps:
       - name: Получить токен GitHub App
         id: app
@@ -170,6 +178,9 @@ jobs:
               -X runner/config.UnitImageTag=${{ inputs.version }} \
               -X runner/config.UnitImageRepository=unitman/unit \
               -X runner/config.IdeImageRepository=unitman/ide \
+              -X runner/config.WorkspaceImageRepository=unitman/workspace \
+              -X runner/config.WorkspaceIdeImageRepository=unitman/workspace-ide \
+              -X runner/config.ImagePrefix=${{ env.REGISTRY }}/${{ github.repository_owner }} \
               -X runner/config.UpdateRepository=${{ env.REGISTRY }}/${{ github.repository_owner }}/unitman-release" \
             -o dist/unitman-runner .
           tar -C dist -czf "unitman-runner_${{ inputs.version }}_linux_amd64.tar.gz" unitman-runner
@@ -230,6 +241,8 @@ jobs:
               "front": { "image": "${IMAGE_PREFIX}/unitman-front", "tag": "${VERSION}" },
               "unit": { "image": "${IMAGE_PREFIX}/unitman-unit", "tag": "${VERSION}" },
               "ide": { "image": "${IMAGE_PREFIX}/unitman-ide", "tag": "${VERSION}" },
+              "workspace": { "image": "${IMAGE_PREFIX}/unitman-workspace", "tag": "${VERSION}" },
+              "workspaceIde": { "image": "${IMAGE_PREFIX}/unitman-workspace-ide", "tag": "${VERSION}" },
               "runner": { "version": "${VERSION}", "asset": "unitman-runner" }
             },
             "migrations": { "present": ${{ inputs.migrations }}, "backupRequired": ${{ inputs.migrations }} },
