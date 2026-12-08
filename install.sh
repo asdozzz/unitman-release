@@ -310,7 +310,7 @@ until curl -fsS "http://${REGISTRY}/v2/" >/dev/null 2>&1; do
     sleep 2
 done
 
-for image in unit ide workspace workspace-ide; do
+for image in unit workspace workspace-ide; do
     SRC="${PREFIX}/unitman-${image}:${RESOLVED}"
     DST="${REGISTRY}/unitman/${image}:${RESOLVED}"
     log "Публикую $SRC -> $DST"

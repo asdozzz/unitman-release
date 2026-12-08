@@ -82,10 +82,6 @@ jobs:
             repository: unitman-runner
             context: source
             dockerfile: source/Dockerfile.Dind
-          - name: ide
-            repository: unitman-runner
-            context: source/temporal/activity/unit/docker-dind/ide
-            dockerfile: source/temporal/activity/unit/docker-dind/ide/Dockerfile
           - name: workspace
             repository: unitman-runner
             context: source/temporal/activity/workspace/docker-dind
@@ -177,7 +173,6 @@ jobs:
               -X runner/config.BuildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
               -X runner/config.UnitImageTag=${{ inputs.version }} \
               -X runner/config.UnitImageRepository=unitman/unit \
-              -X runner/config.IdeImageRepository=unitman/ide \
               -X runner/config.WorkspaceImageRepository=unitman/workspace \
               -X runner/config.WorkspaceIdeImageRepository=unitman/workspace-ide \
               -X runner/config.ImagePrefix=${{ env.REGISTRY }}/${{ github.repository_owner }} \
@@ -240,7 +235,6 @@ jobs:
               "backend": { "image": "${IMAGE_PREFIX}/unitman-backend", "tag": "${VERSION}" },
               "front": { "image": "${IMAGE_PREFIX}/unitman-front", "tag": "${VERSION}" },
               "unit": { "image": "${IMAGE_PREFIX}/unitman-unit", "tag": "${VERSION}" },
-              "ide": { "image": "${IMAGE_PREFIX}/unitman-ide", "tag": "${VERSION}" },
               "workspace": { "image": "${IMAGE_PREFIX}/unitman-workspace", "tag": "${VERSION}" },
               "workspaceIde": { "image": "${IMAGE_PREFIX}/unitman-workspace-ide", "tag": "${VERSION}" },
               "runner": { "version": "${VERSION}", "asset": "unitman-runner" }

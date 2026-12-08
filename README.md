@@ -20,7 +20,7 @@
    - `min_runner_version` — минимальная совместимая версия раннера.
 3. Дождаться зелёного workflow: соберутся образы `ghcr.io/<owner>/unitman-*`,
    OCI-релиз `ghcr.io/<owner>/unitman-release:<version>` и GitHub Release.
-4. Образы раннера (`unitman-unit`, `unitman-ide`, `unitman-workspace`,
+4. Образы раннера (`unitman-unit`, `unitman-workspace`,
    `unitman-workspace-ide`) сделать публичными — раннер тянет их без
    `docker login`. `unitman-backend` и `unitman-front` остаются приватными:
    клиенту выдаётся pull-токен GHCR для сервера backend.
@@ -30,7 +30,7 @@
 | Артефакт | Где | Назначение |
 | --- | --- | --- |
 | `unitman-backend`, `unitman-front` | GHCR **private**, тег `vX.Y.Z` | образы приложения, тег не перезаписывается |
-| `unitman-unit`, `unitman-ide`, `unitman-workspace`, `unitman-workspace-ide` | GHCR **public**, тег `vX.Y.Z` | образы раннера, тянутся без `docker login` |
+| `unitman-unit`, `unitman-workspace`, `unitman-workspace-ide` | GHCR **public**, тег `vX.Y.Z` | образы раннера, тянутся без `docker login` |
 | `unitman-release` | GHCR **public** (рекомендуется), теги `vX.Y.Z`, `X`, `X.Y`, `stable`/`rc` | манифесты, скрипты, `release.json`, `checksums.txt`, бинарь раннера |
 | GitHub Release | тег `vX.Y.Z` | те же файлы по отдельности и `unitman-release_vX.Y.Z.tar.gz` для offline |
 | `unitman-runner_*_linux_amd64.tar.gz` | GitHub Release | offline-установка раннера |
@@ -72,7 +72,7 @@ chmod +x install.sh
 
 `install.sh` скачает OCI-релиз, сгенерирует `.env` и секреты, создаст
 JWT-ключи в `secrets/jwt`, скачает образы, применит миграции, поднимет сервисы
-и скопирует `unit`/`ide` в локальный реестр раннера.
+и скопирует `unit`/`workspace`/`workspace-ide` в локальный реестр раннера.
 
 Проверка:
 
