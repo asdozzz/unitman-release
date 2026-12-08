@@ -188,6 +188,29 @@ reverse proxy (предпочтительно) или через `UNITMAN_REGIST
 `storage.delete.enabled: true` разрешает удаление манифестов. Не выставляйте
 реестр в интернет без аутентификации (`htpasswd`/token) и TLS-прокси.
 
+### Реестр кэша сборки
+
+`unitman-cache-registry` (`registry:2.8.3` + `config/registry-cache.yml`) —
+второй, отдельный реестр, который принимает push от юнитов для BuildKit
+`cache_from`/`cache_to`. Pull-through прокси выше push не принимает (`405`),
+поэтому хранилище кэша не может жить в нём.
+
+```yaml
+ports:
+  - "${UNITMAN_CACHE_REGISTRY_BIND_HOST:-127.0.0.1}:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}:5000"
+```
+
+Адрес уходит раннеру при регистрации: `UNITMAN_CACHE_REGISTRY_PUBLIC_ADDRESS`
+(пусто = хост регистрации) и `UNITMAN_CACHE_REGISTRY_PUBLIC_PORT` (по умолчанию
+`5001`). Раннер обязан видеть этот порт; для внешнего доступа — reverse proxy и
+явный opt-in `UNITMAN_CACHE_REGISTRY_BIND_HOST=0.0.0.0`. Аутентификации нет:
+не выставляйте напрямую в интернет.
+
+Чистка тома ручная: `scripts/registry-gc.sh` (по умолчанию только показывает
+план, мутации — с `--apply`). Скрипт ставится вместе с релизом, но никогда не
+вызывается из `install.sh`/`upgrade.sh`: это осознанно, чтобы обновление не
+удаляло данные и не останавливало реестр без ведома оператора.
+
 ## Сервер 2: раннер
 
 Требования: Docker, `sysbox-runc`, доступ к API, Temporal и реестру сервера 1.

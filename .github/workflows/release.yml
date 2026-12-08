@@ -221,7 +221,10 @@ jobs:
           cp compose.backend.yaml compose.runner.yaml .env.example \
              install.sh upgrade.sh install-runner.sh upgrade-runner.sh \
              unitman-runner.service dist/
-          cp -R config runner lib dist/
+          # scripts/ содержит операторские утилиты (registry-gc.sh); без них
+          # релиз нечем обслуживать, даже если они никогда не вызываются
+          # автоматически.
+          cp -R config runner lib scripts dist/
           tar -xzf artifacts/unitman-runner_*.tar.gz -C dist
           chmod 0755 dist/unitman-runner
           mv artifacts/unitman-runner_*.tar.gz .
@@ -251,7 +254,7 @@ jobs:
             cd dist
             sha256sum compose.backend.yaml compose.runner.yaml .env.example \
               install.sh upgrade.sh install-runner.sh upgrade-runner.sh \
-              unitman-runner.service lib/release.sh config/* runner/* \
+              unitman-runner.service lib/release.sh config/* runner/* scripts/* \
               unitman-runner release.json > checksums.txt
           )
           cat dist/checksums.txt

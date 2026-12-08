@@ -1,0 +1,33 @@
+# Реестр кэша сборки (BuildKit cache). Отдельный инстанс от
+# unitman-registry: у прокси-реестра включён proxy.remoteurl, а registry v2 в
+# режиме proxy отклоняет push (405), поэтому хранилище кэша не может жить там.
+#
+# Блока proxy здесь нет намеренно: реестр принимает push от unit-контейнеров
+# (buildx type=registry).
+version: 0.1
+log:
+  level: info
+  fields:
+    service: unitman-cache-registry
+storage:
+  # Удаление тегов и манифестов нужно скрипту scripts/registry-gc.sh: без
+  # storage.delete нельзя снять ссылки, а garbage-collect не освободит blobs.
+  delete:
+    enabled: true
+  cache:
+    blobdescriptor: inmemory
+  filesystem:
+    rootdirectory: /var/lib/registry
+  # Незавершённые upload-сессии (оборванный push) иначе занимают диск вечно.
+  # dryrun обязателен в registry 2.8.x: без него процесс падает на старте с
+  # "Unable to parse upload purge configuration: dryrun missing".
+  maintenance:
+    uploadpurging:
+      enabled: true
+      dryrun: false
+      age: 24h
+      interval: 24h
+http:
+  addr: :5000
+  headers:
+    X-Content-Type-Options: [nosniff]

@@ -179,6 +179,15 @@ install_manifests() {
         done
     fi
 
+    # Операторские утилиты (registry-gc.sh). Устанавливаются, но никогда не
+    # вызываются из install.sh/upgrade.sh: чистка кэша остаётся ручной.
+    if [ -d "$dir/scripts" ]; then
+        mkdir -p "$ROOT_DIR/scripts"
+        for file in "$dir"/scripts/*; do
+            [ -f "$file" ] && install_file "$file" "$ROOT_DIR/scripts/$(basename "$file")"
+        done
+    fi
+
     if [ -d "$dir/runner" ]; then
         mkdir -p "$ROOT_DIR/runner"
         for file in "$dir"/runner/*; do

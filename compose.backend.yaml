@@ -9,7 +9,7 @@ name: unitman
 # Ревизия схемы compose. upgrade.sh сравнивает маркеры версий: если ревизия не
 # изменилась, новые манифесты не нужны, но они всё равно скачиваются для
 # детерминированности.
-x-unitman-compose-revision: 1
+x-unitman-compose-revision: 2
 
 x-backend: &backend
   image: ${UNITMAN_IMAGE_PREFIX}/unitman-backend:${UNITMAN_VERSION}
@@ -223,6 +223,26 @@ services:
       retries: 5
       start_period: 10s
 
+  # Реестр кэша сборки: push-capable, в отличие от pull-through прокси выше.
+  # Адрес и порт раннер получает при регистрации (cacheRegistryHost /
+  # ports.cacheRegistry) и передаёт в юнит как UNITMAN_REG. Аутентификации нет,
+  # поэтому порт публикуется на loopback по умолчанию; внешний доступ — только
+  # явный opt-in за reverse proxy и firewall.
+  unitman-cache-registry:
+    image: registry:2.8.3
+    restart: always
+    ports:
+      - "${UNITMAN_CACHE_REGISTRY_BIND_HOST:-127.0.0.1}:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}:5000"
+    volumes:
+      - cacheregistrydata:/var/lib/registry
+      - ./config/registry-cache.yml:/etc/docker/registry/config.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5000/v2/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   # One-shot миграции: запускается install.sh и upgrade.
   migrate:
     <<: *backend
@@ -291,6 +311,8 @@ volumes:
   beanstalkdata:
   miniodata:
   registrydata:
+  # Кэш сборки восстановим по природе: бэкапить том не обязательно.
+  cacheregistrydata:
 
 networks:
   default:
