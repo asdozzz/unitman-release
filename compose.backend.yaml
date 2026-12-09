@@ -9,7 +9,7 @@ name: unitman
 # Ревизия схемы compose. upgrade.sh сравнивает маркеры версий: если ревизия не
 # изменилась, новые манифесты не нужны, но они всё равно скачиваются для
 # детерминированности.
-x-unitman-compose-revision: 2
+x-unitman-compose-revision: 3
 
 x-backend: &backend
   image: ${UNITMAN_IMAGE_PREFIX}/unitman-backend:${UNITMAN_VERSION}
@@ -238,6 +238,44 @@ services:
       - ./config/registry-cache.yml:/etc/docker/registry/config.yml:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5000/v2/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # UI для обоих реестров: просмотр каталога и удаление тегов в одном origin.
+  # Собственный nginx (config/registry-ui-nginx.conf) проксирует
+  # /registry/cache/ и /registry/proxy/, поэтому порты 5000/5001 остаются
+  # на loopback. Аутентификации в UI нет: наружу — только за reverse proxy
+  # с basic auth, иначе любой, кто дотянется до порта, может удалять теги.
+  unitman-registry-ui:
+    image: joxit/docker-registry-ui:2.6.0
+    restart: always
+    ports:
+      - "${UNITMAN_REGISTRY_UI_BIND_HOST:-127.0.0.1}:${UNITMAN_REGISTRY_UI_PUBLIC_PORT:-5002}:80"
+    volumes:
+      - ./config/registry-ui-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    environment:
+      # Относительные URL: браузер обращается к тому же origin, nginx
+      # проксирует в реестры. Слэш в конце UI нормализует сам.
+      - "DEFAULT_REGISTRIES=/registry/cache,/registry/proxy"
+      - "SINGLE_REGISTRY=false"
+      # Удаление доступно: storage.delete.enabled: true у обоих реестров.
+      - "DELETE_IMAGES=true"
+      - "DOCKER_REGISTRY_UI_TITLE=Unitman Registry UI"
+      - "REGISTRY_TITLE=Unitman"
+      - "CATALOG_ELEMENTS_LIMIT=1000"
+      - "TAGLIST_PAGE_SIZE=100"
+      - "SHOW_CONTENT_DIGEST=true"
+      - "SHOW_TAG_HISTORY=false"
+      - "ENABLE_VERSION_NOTIFICATION=false"
+    depends_on:
+      unitman-cache-registry:
+        condition: service_healthy
+      unitman-registry:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 5
