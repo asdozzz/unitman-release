@@ -171,6 +171,34 @@ General rules:
   reconnect and receive freshly minted tokens. No persistent data loss.
 - **Order:** update both sides → restart Centrifugo → restart backend.
 
+## VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT
+
+- **Purpose:** asymmetric P-256 key pair for the browser Push API. The public
+  key is served to the frontend by `GET /api/notifications/push/public-key` and
+  passed to `PushManager.subscribe` as `applicationServerKey`; the private key
+  signs outbound push requests. `VAPID_SUBJECT` must be a `mailto:` address or
+  URL and is embedded in the signed VAPID JWT.
+- **Consumers:** `Minishlink\WebPush\WebPush` in the PHP backend reads both keys
+  and the subject. `NotificationController` exposes only the public key.
+- **Generate:** automatically by `install.sh` on fresh installs and by
+  `upgrade.sh` for installations created before VAPID support. Generation runs
+  once, only while either key is empty, using
+  `Minishlink\WebPush\VAPID::createVapidKeys()` inside the backend image.
+  Development alternative: `make vapid-keys` in `unitman/`.
+- **Format:** base64url. The public key is 87 characters (65 bytes), the private
+  key is 43 characters (32 bytes). `install.sh`/`upgrade.sh` validate both
+  lengths and the base64url alphabet before writing `.env`.
+- **Rotation:** clear both keys in `.env` and re-run `install.sh`/`upgrade.sh`,
+  or write a new pair manually, then restart `web`, `web-worker`, and
+  `web-temporal`. Re-running generation while only one key is present replaces
+  both values, so a mismatched pair cannot be persisted.
+- **Blast radius:** every existing browser push subscription was created for the
+  old public key. Push delivery fails until users re-enable push in the UI; the
+  backend prunes endpoints that answer 404/410. Stored inbox notifications and
+  delivery history are unaffected.
+- **Order:** generate a new pair → update `.env` → restart backend roles →
+  users re-enable push in the UI.
+
 ## Relation to `APP_SECRET` in the PHP runner fallback
 
 The PHP `APP_SECRET` fallback has been removed. `RunnerSecretGenerator` reads

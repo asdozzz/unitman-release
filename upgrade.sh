@@ -468,6 +468,27 @@ fi
 log "Скачиваю образы $VERSION"
 compose_at "$VERSION" pull
 
+# Существующие установки до появления VAPID получают пару при первом
+# обновлении. Если оба ключа уже заданы, значения не меняются.
+if vapid_keys_need_generation; then
+    log "Генерирую VAPID-ключи для Web Push"
+    vapid_keys=$(compose_at "$VERSION" run --rm --no-deps web php -r '
+require "vendor/autoload.php";
+$keys = Minishlink\WebPush\VAPID::createVapidKeys();
+Minishlink\WebPush\VAPID::validate([
+    "subject" => "mailto:admin@example.com",
+    "publicKey" => $keys["publicKey"],
+    "privateKey" => $keys["privateKey"],
+]);
+echo $keys["publicKey"], " ", $keys["privateKey"], PHP_EOL;
+') || die "Не удалось сгенерировать VAPID-ключи"
+    vapid_public=${vapid_keys%% *}
+    vapid_private=${vapid_keys#* }
+    vapid_keys_save "$vapid_public" "$vapid_private" \
+        || die "Генератор VAPID вернул некорректную пару"
+    log "VAPID-ключи записаны в $ENV_FILE (значения не печатаются)."
+fi
+
 log "Применяю миграции"
 compose_at "$VERSION" run --rm migrate
 

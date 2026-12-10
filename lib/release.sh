@@ -62,6 +62,36 @@ env_set() {
     mv "$tmp" "$ENV_FILE"
 }
 
+# vapid_keys_need_generation — истина, если пара VAPID задана не полностью.
+vapid_keys_need_generation() {
+    [ -z "$(env_get VAPID_PUBLIC_KEY)" ] || [ -z "$(env_get VAPID_PRIVATE_KEY)" ]
+}
+
+# vapid_keys_save <public> <private> — записывает пару и subject по умолчанию.
+# Проверяет формат (base64url, ожидаемые длины) и ничего не печатает.
+vapid_keys_save() {
+    vapid_public_key=$1
+    vapid_private_key=$2
+    [ -n "$vapid_public_key" ] && [ -n "$vapid_private_key" ] || return 1
+    case "$vapid_public_key" in
+        *[!A-Za-z0-9_-]*) return 1 ;;
+    esac
+    case "$vapid_private_key" in
+        *[!A-Za-z0-9_-]*) return 1 ;;
+    esac
+    [ "${#vapid_public_key}" -ge 80 ] && [ "${#vapid_public_key}" -le 90 ] || return 1
+    [ "${#vapid_private_key}" -ge 40 ] && [ "${#vapid_private_key}" -le 50 ] || return 1
+
+    env_set VAPID_PUBLIC_KEY "$vapid_public_key"
+    env_set VAPID_PRIVATE_KEY "$vapid_private_key"
+    if [ -z "$(env_get VAPID_SUBJECT)" ]; then
+        env_set VAPID_SUBJECT "mailto:admin@example.com"
+    fi
+    # env_set заменяет файл; возвращаем обязательный для .env режим.
+    chmod 600 "$ENV_FILE"
+    return 0
+}
+
 # json_get FILE dotted.path — значение из release.json. Использует jq, если он
 # есть, иначе вытаскивает известные поля регуляркой.
 json_get() {
