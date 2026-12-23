@@ -296,6 +296,7 @@ fi
 
 log "Применяю миграции"
 compose run --rm migrate
+compose run --rm web php bin/console app:projections:init --no-interaction
 
 log "Поднимаю сервисы"
 compose up -d --remove-orphans

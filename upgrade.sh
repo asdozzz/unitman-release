@@ -491,6 +491,7 @@ fi
 
 log "Применяю миграции"
 compose_at "$VERSION" run --rm migrate
+compose_at "$VERSION" run --rm web php bin/console app:projections:init --no-interaction
 
 log "Пересоздаю сервисы"
 compose_at "$VERSION" up -d --remove-orphans
