@@ -61,7 +61,7 @@ Prerequisites:
 | 6 | Keys in git history | `unitman/.env.graph`, `unitman/.roo/mcp.json` (OpenAI-style), `unitman/plans/project-audit.md` (JWT passphrase) | Revoke OpenAI keys; regenerate JWT keypair + `JWT_PASSPHRASE` (invalidates all sessions) | Optional history rewrite (filter-repo/BFG) | gitleaks `--redact` = 0; tip redacted |
 | 7 | Secrets in `.env.dist` | `APP_SECRET`, DB/Redis/MinIO passwords, `OAUTH_STATE_SECRET` | Rotate all per `docs/secrets.md` | Values already placeholders in tip | `check-secrets.sh` = 0 |
 | 8 | Centrifugo static secrets | `config/centrifugo.json` (WS-7 removed literals) | Rotate `CENTRIFUGO_API_KEY` / `CENTRIFUGO_SECRET` per `docs/secrets.md` | Ensure config has no literal key/secret | container starts with env-only secrets; `check-secrets.sh` = 0 |
-| 9 | Frontend JWT + CORS | WS-6 (upcoming) | n/a | n/a | Post-deploy: ROLE_USER `/api/repo/activeList` = 403; no wildcard CORS |
+| 9 | Frontend JWT + CORS | WS-6 (implemented) | n/a | n/a | Post-deploy: ROLE_USER `/api/repo/activeList` = 403; API отвечает `Access-Control-Allow-Origin: *` без `Access-Control-Allow-Credentials`; refresh-токен передаётся в JSON, cookie не выставляются |
 
 Note: the incident inventory calls the AI chat table `soobshenie_ai_chata`. The
 verified schema names are `ai_chat_message` (messages, including tool results)
