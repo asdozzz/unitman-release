@@ -1,5 +1,5 @@
 {
-  "allowed_origins": ["__CENTRIFUGO_ALLOWED_ORIGINS__"],
+  "allowed_origins": ["*"],
   "allow_subscribe_for_client": true,
   "allow_publish_for_client": false,
   "allow_publish_for_subscriber": false,

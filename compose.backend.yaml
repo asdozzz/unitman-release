@@ -188,15 +188,14 @@ services:
     volumes:
       - ./config/centrifugo.json:/centrifugo/config.json:ro
       - ./config/centrifugo-entrypoint.sh:/centrifugo-entrypoint.sh:ro
-    # The entrypoint renders the origin allowlist and refuses to start when any
-    # required value is missing; secrets are passed through Centrifugo's own
-    # environment variables and never written to the config file.
+    # The entrypoint refuses to start when any required value is missing;
+    # secrets are passed through Centrifugo's own environment variables and
+    # never written to the config file. `allowed_origins` is statically `*`.
     entrypoint: ["/bin/sh", "/centrifugo-entrypoint.sh"]
-    command: ["-c", "/tmp/centrifugo.json"]
+    command: ["-c", "/centrifugo/config.json"]
     environment:
       UNITMAN_CENTRIFUGO_SECRET: ${CENTRIFUGO_SECRET:-}
       UNITMAN_CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY:-}
-      UNITMAN_CENTRIFUGO_ALLOWED_ORIGINS: ${CENTRIFUGO_ALLOWED_ORIGINS:-}
     ports:
       # Loopback by default; opt in to external exposure explicitly.
       - "${CENTRIFUGO_BIND_HOST:-127.0.0.1}:${UNITMAN_CENTRIFUGO_PORT:-8000}:8000"

@@ -156,10 +156,11 @@ Bind host переопределяется переменными `TEMPORAL_BIND
 Секреты передаются в контейнер через окружение и не хранятся в
 `config/centrifugo.json`.
 
-`CENTRIFUGO_ALLOWED_ORIGINS` — обязательный список origin фронта через запятую
-(например `https://app.example.com`). Контейнер не запустится, если список
-пуст или содержит `*`. Анонимные подключения, клиентская публикация и
-admin-интерфейс отключены.
+`allowed_origins` в `config/centrifugo.json` — `["*"]`: раннеры появляются
+динамически, поэтому статический allowlist origin'ов не ведётся. Анонимные
+подключения отключены (`allow_anonymous_connect_without_token: false`), клиент
+подключается по короткоживущему connection-JWT из `/api/account/centrifugoToken`.
+Клиентская публикация и admin-интерфейс отключены.
 
 Проверка после установки:
 
