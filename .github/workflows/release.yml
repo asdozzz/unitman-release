@@ -87,9 +87,11 @@ jobs:
             context: source/temporal/activity/workspace/docker-dind
             dockerfile: source/temporal/activity/workspace/docker-dind/Dockerfile.temp
           - name: workspace-ide
-            repository: unitman-runner
-            context: source/temporal/activity/workspace/docker-dind/ide
-            dockerfile: source/temporal/activity/workspace/docker-dind/ide/Dockerfile
+            repository: unitman-differ
+            context: source
+            dockerfile: source/Dockerfile
+            # В unitman-differ нет ветки master/aitest: сборка из его main.
+            ref: main
     steps:
       - name: Получить токен GitHub App
         id: app
@@ -98,13 +100,13 @@ jobs:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: unitman,unitman-front,unitman-runner
+          repositories: unitman,unitman-front,unitman-runner,unitman-differ
 
       - name: Checkout ${{ matrix.repository }}
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/${{ matrix.repository }}
-          ref: ${{ inputs.ref }}
+          ref: ${{ matrix.ref || inputs.ref }}
           token: ${{ steps.app.outputs.token }}
           path: source
 
