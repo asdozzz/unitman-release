@@ -336,8 +336,12 @@ services:
     environment:
       VITE_API_HOST: ${VITE_API_HOST}
       VITE_CENTRIFUGE_HOST: ${VITE_CENTRIFUGE_HOST}
+      # Публичный URL MinIO, который видит браузер (presigned-ссылки изображений).
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
       # Пусто = entry.sh выведет connect-src из VITE_API_HOST/VITE_CENTRIFUGE_HOST.
       CSP_CONNECT_SRC: ${CSP_CONNECT_SRC:-}
+      # Пусто = entry.sh выведет img-src из MINIO_PUBLIC_ENDPOINT.
+      CSP_IMG_SRC: ${CSP_IMG_SRC:-}
     ports:
       - "${UNITMAN_FRONT_PORT:-80}:80"
 
