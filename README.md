@@ -13,13 +13,16 @@
 1. Actions → workflow `release` → `Run workflow`.
 2. Заполнить входы:
    - `version` — `v1.2.3`;
-   - `ref` — ветка или тег исходников, по умолчанию `master`;
+   - `ref` — ветка или тег исходников, по умолчанию `master`; для образа
+     `workspace-ide` всегда берётся ветка `main` репозитория `unitman-differ`;
    - `channel` — `stable`, `rc` или `none` (мутабельный указатель релиза);
    - `migrations` — есть ли миграции БД (влияет на автоматический бэкап);
    - `temporal_changed` — меняется ли образ Temporal;
    - `min_runner_version` — минимальная совместимая версия раннера.
 3. Дождаться зелёного workflow: соберутся образы `ghcr.io/<owner>/unitman-*`,
    OCI-релиз `ghcr.io/<owner>/unitman-release:<version>` и GitHub Release.
+   GitHub App релиза должен иметь доступ к репозиторию `unitman-differ`,
+   иначе сборка `workspace-ide` упадёт на checkout.
 4. Образы раннера (`unitman-unit`, `unitman-workspace`,
    `unitman-workspace-ide`) сделать публичными — раннер тянет их без
    `docker login`. `unitman-backend` и `unitman-front` остаются приватными:
