@@ -30,7 +30,7 @@
 | Артефакт | Где | Назначение |
 | --- | --- | --- |
 | `unitman-backend`, `unitman-front` | GHCR **private**, тег `vX.Y.Z` | образы приложения, тег не перезаписывается |
-| `unitman-unit`, `unitman-workspace`, `unitman-workspace-ide` | GHCR **public**, тег `vX.Y.Z` | образы раннера, тянутся без `docker login` |
+| `unitman-unit`, `unitman-workspace`, `unitman-workspace-ide` | GHCR **public**, тег `vX.Y.Z` | образы раннера, тянутся без `docker login`; `unitman-workspace-ide` собирается из репозитория `unitman-differ` (`Dockerfile` в его корне) |
 | `unitman-release` | GHCR **public** (рекомендуется), теги `vX.Y.Z`, `X`, `X.Y`, `stable`/`rc` | манифесты, скрипты, `release.json`, `checksums.txt`, бинарь раннера |
 | GitHub Release | тег `vX.Y.Z` | те же файлы по отдельности и `unitman-release_vX.Y.Z.tar.gz` для offline |
 | `unitman-runner_*_linux_amd64.tar.gz` | GitHub Release | offline-установка раннера |
