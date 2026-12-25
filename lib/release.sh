@@ -150,6 +150,25 @@ PORTS
     die "Освободите порты или измените переменные в $ENV_FILE"
 }
 
+# sync_postgres_password SERVICE USER DB PASSWORD — приводит пароль роли
+# PostgreSQL к значению из .env. Нужен при повторной установке поверх старого
+# volume: база инициализирована прежним паролем, а .env уже содержит новый.
+# Подключение идёт через локальный сокет контейнера (trust в официальном
+# образе postgres). Ошибка не фатальна: если trust отключён, установка
+# продолжит работать с прежним поведением.
+sync_postgres_password() {
+    service=$1
+    pg_user=$2
+    pg_db=$3
+    pg_pass=$4
+    [ -n "$service" ] && [ -n "$pg_user" ] && [ -n "$pg_db" ] && [ -n "$pg_pass" ] || return 0
+    user_sql=$(printf '%s' "$pg_user" | sed 's/"/""/g')
+    pass_sql=$(printf '%s' "$pg_pass" | sed "s/'/''/g")
+    printf "ALTER ROLE \"%s\" WITH LOGIN PASSWORD '%s';\n" "$user_sql" "$pass_sql" \
+        | docker compose --env-file "$ENV_FILE" -f "$ROOT_DIR/$COMPOSE_FILE" exec -T "$service" \
+            psql -U "$pg_user" -d "$pg_db" -v ON_ERROR_STOP=1 >/dev/null 2>&1 || true
+}
+
 # ensure_shared_network — создаёт docker-сеть unitman_default, если её нет.
 # Compose подключает её как external: true, поэтому не падает на уже
 # существующей сети без compose-меток (например, созданной вручную).

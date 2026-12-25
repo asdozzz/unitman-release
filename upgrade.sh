@@ -508,6 +508,11 @@ echo $keys["publicKey"], " ", $keys["privateKey"], PHP_EOL;
     log "VAPID-ключи записаны в $ENV_FILE (значения не печатаются)."
 fi
 
+# Пароли в .env могли измениться (например, после восстановления из бэкапа):
+# синхронизируем роли с текущим .env, чтобы миграции не упали на аутентификации.
+sync_postgres_password postgres "$(env_get DB_USER)" "$(env_get DB_NAME)" "$(env_get DB_PASS)"
+sync_postgres_password temporal-postgres temporal postgres "$(env_get TEMPORAL_DB_PASSWORD)"
+
 log "Применяю миграции"
 compose_at "$VERSION" run --rm migrate
 

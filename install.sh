@@ -344,8 +344,15 @@ echo $keys["publicKey"], " ", $keys["privateKey"], PHP_EOL;
     log "VAPID-ключи записаны в $ENV_FILE (значения не печатаются)."
 fi
 
+log "Готовлю базы данных"
+compose up -d --wait postgres temporal-postgres
+sync_postgres_password postgres "$(env_get DB_USER)" "$(env_get DB_NAME)" "$(env_get DB_PASS)"
+sync_postgres_password temporal-postgres temporal postgres "$(env_get TEMPORAL_DB_PASSWORD)"
+
 log "Применяю миграции"
-compose run --rm migrate
+if ! compose run --rm migrate; then
+    die "Миграции не применились. Если ошибка «password authentication failed»: том БД остался от прошлой установки с другим паролем. Для чистой установки удалите тома (данные будут потеряны): docker compose --env-file $ENV_FILE -f $COMPOSE_FILE down -v. Либо восстановите прежние DB_PASS/TEMPORAL_DB_PASSWORD в $ENV_FILE."
+fi
 
 log "Поднимаю сервисы"
 compose up -d --remove-orphans
