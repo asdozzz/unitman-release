@@ -281,9 +281,18 @@ ports:
 ## Сервер 2: раннер
 
 Требования: Docker, `sysbox-runc`, доступ к API, Temporal и реестру сервера 1.
+Достаточно одного файла `install-runner.sh`:
 
 ```sh
+curl -fsSL https://raw.githubusercontent.com/asdozzz/unitman-release/main/install-runner.sh -o install-runner.sh
+chmod +x install-runner.sh
 ./install-runner.sh http://203.0.113.10:8082
+```
+
+`install-runner.sh` при отсутствии `lib/release.sh` сам скачает его из
+публичного репозитория. Конкретная версия или другой реестр:
+
+```sh
 # версия и реестр по умолчанию: stable и ghcr.io/asdozzz
 ./install-runner.sh --version v1.2.4 --registry ghcr.io/<owner> http://203.0.113.10:8082
 ```

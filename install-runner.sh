@@ -15,6 +15,7 @@ RUNTIME_HOME="${UNITMAN_HOME:-/opt/unitman}"
 RELEASES_DIR="$RUNTIME_HOME/.releases"
 DEFAULT_VERSION="stable"
 DEFAULT_REGISTRY="ghcr.io/asdozzz"
+RELEASE_LIB_URL="https://raw.githubusercontent.com/asdozzz/unitman-release/main/lib/release.sh"
 
 VERSION=""
 PREFIX=""
@@ -22,7 +23,25 @@ OFFLINE=""
 BACKEND_HOST=""
 ASSUME_YES=0
 
-. "$ROOT_DIR/lib/release.sh"
+if [ -f "$ROOT_DIR/lib/release.sh" ]; then
+    . "$ROOT_DIR/lib/release.sh"
+elif [ -f "$ROOT_DIR/release.sh" ]; then
+    # GitHub Release хранит ассеты плоско: lib/release.sh скачивается как release.sh.
+    . "$ROOT_DIR/release.sh"
+else
+    # Однофайловая установка из публичного репозитория: докачиваем только lib.
+    command -v curl >/dev/null 2>&1 || {
+        printf '%s\n' "Не найдено: curl" >&2
+        exit 1
+    }
+    mkdir -p "$ROOT_DIR/lib"
+    curl -fsSL "$RELEASE_LIB_URL" -o "$ROOT_DIR/lib/release.sh" || {
+        rm -f "$ROOT_DIR/lib/release.sh"
+        printf '%s\n' "Не удалось скачать $RELEASE_LIB_URL" >&2
+        exit 1
+    }
+    . "$ROOT_DIR/lib/release.sh"
+fi
 
 usage() {
     cat <<'EOF'
