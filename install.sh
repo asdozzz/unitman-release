@@ -374,18 +374,18 @@ if [ "$i" -ge 60 ]; then
     die "API не ответил за 120 секунд. Проверьте: docker compose --env-file $ENV_FILE -f $COMPOSE_FILE logs"
 fi
 
-# Пробуем положить предсобранные образы юнита, IDE и workspace в локальный
-# реестр бэкенда. Локальный реестр — pull-through proxy Docker Hub и может
-# не принимать push (405); в этом случае образы остаются в GHCR, откуда
-# раннер тянет их напрямую (config.ImagePrefix). Поэтому копирование —
-# best-effort и не прерывает установку.
-REGISTRY_PORT=$(env_get UNITMAN_REGISTRY_PUBLIC_PORT)
-: "${REGISTRY_PORT:=5000}"
+# Копируем предсобранные образы юнита, IDE и workspace в кэш-реестр бэкенда:
+# он принимает push. Pull-through прокси (UNITMAN_REGISTRY_PUBLIC_PORT, :5000)
+# push не принимает (405), поэтому использовать его нельзя. Копирование
+# best-effort: при ошибке образы остаются в GHCR, откуда раннер тянет их
+# напрямую (config.ImagePrefix), и установка не прерывается.
+REGISTRY_PORT=$(env_get UNITMAN_CACHE_REGISTRY_PUBLIC_PORT)
+: "${REGISTRY_PORT:=5001}"
 REGISTRY="127.0.0.1:${REGISTRY_PORT}"
 i=0
 until curl -fsS "http://${REGISTRY}/v2/" >/dev/null 2>&1; do
     i=$((i + 1))
-    [ "$i" -lt 60 ] || die "Реестр $REGISTRY не поднялся"
+    [ "$i" -lt 60 ] || die "Кэш-реестр $REGISTRY не поднялся"
     sleep 2
 done
 
@@ -398,7 +398,7 @@ for image in unit workspace workspace-ide; do
         && docker push "$DST"; then
         :
     else
-        log "  пропущено: реестр $REGISTRY не принимает push;"
+        log "  пропущено: не удалось опубликовать образ в $REGISTRY;"
         log "  раннер берёт образ напрямую из ${PREFIX}"
     fi
 done

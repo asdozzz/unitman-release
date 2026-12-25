@@ -246,6 +246,11 @@ docker compose --env-file .env -f compose.backend.yaml logs centrifugo | tail
 `cache_from`/`cache_to`. Pull-through прокси выше push не принимает (`405`),
 поэтому хранилище кэша не может жить в нём.
 
+`install.sh` публикует в этот реестр (`127.0.0.1:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}`)
+предсобранные образы `unitman/unit`, `unitman/workspace` и
+`unitman/workspace-ide`. Если push не удался, установка не прерывается:
+раннер берёт образы напрямую из GHCR (`config.ImagePrefix`).
+
 Кэш-реестр всегда находится рядом с backend. Он слушает
 `0.0.0.0:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}`, а его адрес для раннера
 (`UNITMAN_CACHE_REGISTRY_PUBLIC_ADDRESS`) автоматически равен
@@ -288,6 +293,11 @@ curl -fsSL https://raw.githubusercontent.com/asdozzz/unitman-release/main/instal
 chmod +x install-runner.sh
 ./install-runner.sh http://203.0.113.10:8082
 ```
+
+Под root раннер ставится в `/opt/unitman` как systemd-юнит. Если запустить
+скрипт без root, он установится в `$HOME/.local/share/unitman` (или в `--home
+DIR`), systemd-юнит создаваться не будет, а раннер запустится в фоне. Для
+системного сервиса с автозапуском запускайте установку через `sudo`.
 
 `install-runner.sh` при отсутствии `lib/release.sh` сам скачает его из
 публичного репозитория. Конкретная версия или другой реестр:

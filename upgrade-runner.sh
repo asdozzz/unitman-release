@@ -13,12 +13,12 @@ set -eu
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$ROOT_DIR"
 
-RUNTIME_HOME="${UNITMAN_HOME:-/opt/unitman}"
-RELEASES_DIR="$RUNTIME_HOME/.releases"
-BACKUP_DIR="$RUNTIME_HOME/backups"
-STATE_FILE="$RELEASES_DIR/runner-state.env"
-BIN="$RUNTIME_HOME/unitman-runner"
-PREV_BIN="$BACKUP_DIR/unitman-runner.prev"
+RUNTIME_HOME="${UNITMAN_HOME:-}"
+RELEASES_DIR=""
+BACKUP_DIR=""
+STATE_FILE=""
+BIN=""
+PREV_BIN=""
 
 TARGET=""
 PREFIX=""
@@ -29,6 +29,28 @@ ASSUME_YES=0
 
 . "$ROOT_DIR/lib/release.sh"
 
+if [ "$(id -u)" -eq 0 ]; then
+    IS_ROOT=1
+else
+    IS_ROOT=0
+fi
+
+if [ -z "$RUNTIME_HOME" ]; then
+    if [ "$IS_ROOT" = "1" ]; then
+        RUNTIME_HOME="/opt/unitman"
+    elif [ -f "$ROOT_DIR/config.json" ] || [ -d "$ROOT_DIR/.releases" ]; then
+        RUNTIME_HOME="$ROOT_DIR"
+    else
+        [ -n "${HOME:-}" ] || die "Не задан HOME: укажите --home DIR"
+        RUNTIME_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/unitman"
+    fi
+fi
+RELEASES_DIR="$RUNTIME_HOME/.releases"
+BACKUP_DIR="$RUNTIME_HOME/backups"
+STATE_FILE="$RELEASES_DIR/runner-state.env"
+BIN="$RUNTIME_HOME/unitman-runner"
+PREV_BIN="$BACKUP_DIR/unitman-runner.prev"
+
 usage() {
     cat <<'EOF'
 Использование: ./upgrade-runner.sh [ОПЦИИ] [VERSION|CHANNEL]
@@ -38,7 +60,8 @@ usage() {
   --rollback           вернуть предыдущий бинарь
   --registry PREFIX    префикс реестра, например ghcr.io/owner
   --release-repo REPO  репозиторий релиза, по умолчанию <prefix>/unitman-release
-  --home DIR           каталог установки, по умолчанию /opt/unitman
+  --home DIR           каталог установки, по умолчанию /opt/unitman под root
+                       или $HOME/.local/share/unitman под обычным пользователем
   --no-restart         не перезапускать systemd-юнит
   --yes, -y            без подтверждений
   -h, --help           эта справка
@@ -108,7 +131,9 @@ export ASSUME_YES
 need docker
 
 RUNTIME_HOME=${RUNTIME_HOME%/}
-mkdir -p "$RELEASES_DIR" "$BACKUP_DIR"
+if ! mkdir -p "$RELEASES_DIR" "$BACKUP_DIR" 2>/dev/null; then
+    die "Нет прав на запись в $RUNTIME_HOME. Укажите --home <доступный каталог> или запустите через sudo."
+fi
 
 ghcr_login
 
@@ -119,7 +144,8 @@ restart_runner() {
         log "Перезапуск пропущен (--no-restart)"
         return 0
     fi
-    if command -v systemctl >/dev/null 2>&1; then
+    if [ "$IS_ROOT" = "1" ] && [ -f /etc/systemd/system/unitman-runner.service ] \
+        && command -v systemctl >/dev/null 2>&1; then
         systemctl restart unitman-runner
         sleep 3
         if ! systemctl is-active --quiet unitman-runner; then
@@ -128,6 +154,14 @@ restart_runner() {
             die "Раннер не запустился. Откат: $0 --rollback --home $RUNTIME_HOME"
         fi
         log "unitman-runner активен ($(systemctl show -p ActiveEnterTimestamp --value unitman-runner))"
+    elif [ -x "$BIN" ]; then
+        log "systemd-юнит не установлен: перезапускаю раннер в фоне"
+        ( cd "$RUNTIME_HOME" && "$BIN" stop >/dev/null 2>&1 || true )
+        if ! ( cd "$RUNTIME_HOME" && "$BIN" start ); then
+            log "ВНИМАНИЕ: не удалось запустить раннер. Последние строки лога:"
+            tail -n 30 "$RUNTIME_HOME/runner.log" 2>/dev/null || true
+            die "Раннер не запустился. Откат: $0 --rollback --home $RUNTIME_HOME"
+        fi
     else
         log "systemctl не найден: перезапустите раннер вручную"
     fi
@@ -225,7 +259,7 @@ if [ -d "$DEST/runner" ]; then
         install -m 0644 "$file" "$RUNTIME_HOME/.docker/proxy/$base"
     done
 fi
-if [ -f "$DEST/unitman-runner.service" ] && [ -d /etc/systemd/system ]; then
+if [ "$IS_ROOT" = "1" ] && [ -f "$DEST/unitman-runner.service" ] && [ -d /etc/systemd/system ]; then
     install -m 0644 "$DEST/unitman-runner.service" /etc/systemd/system/unitman-runner.service
     systemctl daemon-reload
 fi

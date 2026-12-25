@@ -11,8 +11,8 @@ set -eu
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$ROOT_DIR"
 
-RUNTIME_HOME="${UNITMAN_HOME:-/opt/unitman}"
-RELEASES_DIR="$RUNTIME_HOME/.releases"
+RUNTIME_HOME="${UNITMAN_HOME:-}"
+RELEASES_DIR=""
 DEFAULT_VERSION="stable"
 DEFAULT_REGISTRY="ghcr.io/asdozzz"
 RELEASE_LIB_URL="https://raw.githubusercontent.com/asdozzz/unitman-release/main/lib/release.sh"
@@ -43,6 +43,22 @@ else
     . "$ROOT_DIR/lib/release.sh"
 fi
 
+if [ "$(id -u)" -eq 0 ]; then
+    IS_ROOT=1
+else
+    IS_ROOT=0
+fi
+
+if [ -z "$RUNTIME_HOME" ]; then
+    if [ "$IS_ROOT" = "1" ]; then
+        RUNTIME_HOME="/opt/unitman"
+    else
+        [ -n "${HOME:-}" ] || die "Не задан HOME: укажите --home DIR"
+        RUNTIME_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/unitman"
+    fi
+fi
+RELEASES_DIR="$RUNTIME_HOME/.releases"
+
 usage() {
     cat <<'EOF'
 Использование: ./install-runner.sh [ОПЦИИ] <backend-host>
@@ -50,7 +66,8 @@ usage() {
   --version VERSION   версия релиза, например v1.2.4 (по умолчанию stable)
   --registry PREFIX   префикс реестра (по умолчанию ghcr.io/asdozzz)
   --offline PATH      каталог или tar.gz с манифестами релиза
-  --home DIR          каталог установки, по умолчанию /opt/unitman
+  --home DIR          каталог установки, по умолчанию /opt/unitman под root
+                      или $HOME/.local/share/unitman под обычным пользователем
   --yes, -y           без подтверждений
   -h, --help          эта справка
 
@@ -127,7 +144,9 @@ PREFIX=${PREFIX:-${UNITMAN_IMAGE_PREFIX:-}}
 REPO=$(release_repo "$PREFIX" "${UNITMAN_RELEASE_REPO:-}")
 [ -n "$VERSION" ] || VERSION="$DEFAULT_VERSION"
 
-mkdir -p "$RELEASES_DIR" "$RUNTIME_HOME/backups"
+if ! mkdir -p "$RELEASES_DIR" "$RUNTIME_HOME/backups" 2>/dev/null; then
+    die "Нет прав на запись в $RUNTIME_HOME. Укажите --home <доступный каталог> или запустите через sudo."
+fi
 BUNDLE="$RELEASES_DIR/.install-$$"
 
 if [ -n "$OFFLINE" ]; then
@@ -179,7 +198,7 @@ if [ ! -f "$RUNTIME_HOME/config.json" ]; then
     ( cd "$RUNTIME_HOME" && ./unitman-runner init "$BACKEND_HOST" )
 fi
 
-if [ -f "$RUNTIME_HOME/unitman-runner.service" ] && [ -d /etc/systemd/system ]; then
+if [ "$IS_ROOT" = "1" ] && [ -f "$RUNTIME_HOME/unitman-runner.service" ] && [ -d /etc/systemd/system ]; then
     install -m 0644 "$RUNTIME_HOME/unitman-runner.service" /etc/systemd/system/unitman-runner.service
     systemctl daemon-reload
     systemctl enable --now unitman-runner
@@ -187,6 +206,10 @@ if [ -f "$RUNTIME_HOME/unitman-runner.service" ] && [ -d /etc/systemd/system ]; 
     sleep 3
     systemctl is-active --quiet unitman-runner || die "unitman-runner не активен: journalctl -u unitman-runner"
 else
+    if [ "$IS_ROOT" != "1" ]; then
+        log "Установка без root: systemd-юнит не устанавливается, раннер запускается в фоне."
+        log "  Для системного сервиса в /opt/unitman запустите скрипт через sudo."
+    fi
     ( cd "$RUNTIME_HOME" && ./unitman-runner start )
 fi
 
