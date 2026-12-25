@@ -110,9 +110,7 @@ need docker
 RUNTIME_HOME=${RUNTIME_HOME%/}
 mkdir -p "$RELEASES_DIR" "$BACKUP_DIR"
 
-if [ -n "${GHCR_TOKEN:-}" ] && [ -n "${GHCR_USER:-}" ]; then
-    printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-fi
+ghcr_login
 
 restart_runner() {
     if [ "$NO_RESTART" = "1" ]; then

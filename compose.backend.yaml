@@ -81,9 +81,9 @@ services:
       POSTGRES_SEEDS: temporal-postgres
       BIND_ON_IP: 0.0.0.0
     ports:
-      # Loopback by default. Set TEMPORAL_BIND_HOST=0.0.0.0 only as an explicit
-      # opt-in behind a firewall/reverse proxy.
-      - "${TEMPORAL_BIND_HOST:-127.0.0.1}:${UNITMAN_TEMPORAL_PUBLIC_PORT:-7233}:7233"
+      # Backend and runner are on different hosts, so Temporal is published on
+      # all interfaces by default; keep it behind a firewall/trusted network.
+      - "${TEMPORAL_BIND_HOST:-0.0.0.0}:${UNITMAN_TEMPORAL_PUBLIC_PORT:-7233}:7233"
     healthcheck:
       test: ["CMD", "nc", "-z", "localhost", "7233"]
       interval: 10s
@@ -102,7 +102,7 @@ services:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: ${TEMPORAL_CORS_ORIGINS:-http://localhost:8088}
     ports:
-      # Loopback by default; opt in to external exposure explicitly.
+      # Loopback by default; Temporal UI is not needed by external runners.
       - "${TEMPORAL_UI_BIND_HOST:-127.0.0.1}:${TEMPORAL_UI_PORT:-8088}:8080"
 
   redis:
@@ -150,8 +150,9 @@ services:
       MINIO_CONSOLE_HOST: 0.0.0.0
       MINIO_DEFAULT_BUCKETS: ${MEDIATEKA_BUCKET}
     ports:
-      # Loopback by default; opt in to external exposure explicitly.
-      - "${MINIO_BIND_HOST:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
+      # MinIO API is needed by browsers on other hosts: published on all
+      # interfaces by default; the console stays on loopback.
+      - "${MINIO_BIND_HOST:-0.0.0.0}:${MINIO_PORT:-9000}:9000"
       - "${MINIO_CONSOLE_BIND_HOST:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - miniodata:/data
@@ -197,8 +198,8 @@ services:
       UNITMAN_CENTRIFUGO_SECRET: ${CENTRIFUGO_SECRET:-}
       UNITMAN_CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY:-}
     ports:
-      # Loopback by default; opt in to external exposure explicitly.
-      - "${CENTRIFUGO_BIND_HOST:-127.0.0.1}:${UNITMAN_CENTRIFUGO_PORT:-8000}:8000"
+      # Browser is on another host: published on all interfaces by default.
+      - "${CENTRIFUGO_BIND_HOST:-0.0.0.0}:${UNITMAN_CENTRIFUGO_PORT:-8000}:8000"
     ulimits:
       nofile:
         soft: 65535
@@ -209,9 +210,10 @@ services:
     image: registry:2.8.3
     restart: always
     ports:
-      # Loopback by default; the registry has no auth and allows deletes, so
-      # opt in to external exposure explicitly (prefer a reverse proxy).
-      - "${UNITMAN_REGISTRY_BIND_HOST:-127.0.0.1}:${UNITMAN_REGISTRY_PUBLIC_PORT:-5000}:5000"
+      # Runner is on another host: published on all interfaces by default.
+      # The registry has no auth and allows deletes, so keep it on a trusted
+      # network/firewall or put an authenticated TLS proxy in front.
+      - "${UNITMAN_REGISTRY_BIND_HOST:-0.0.0.0}:${UNITMAN_REGISTRY_PUBLIC_PORT:-5000}:5000"
     volumes:
       - registrydata:/var/lib/registry
       - ./config/registry.yml:/etc/docker/registry/config.yml:ro
@@ -224,14 +226,14 @@ services:
 
   # Реестр кэша сборки: push-capable, в отличие от pull-through прокси выше.
   # Адрес и порт раннер получает при регистрации (cacheRegistryHost /
-  # ports.cacheRegistry) и передаёт в юнит как UNITMAN_REG. Аутентификации нет,
-  # поэтому порт публикуется на loopback по умолчанию; внешний доступ — только
-  # явный opt-in за reverse proxy и firewall.
+  # ports.cacheRegistry) и передаёт в юнит как UNITMAN_REG. Реестр всегда
+  # находится рядом с backend и доступен раннеру по UNITMAN_PUBLIC_ADDRESS.
+  # Аутентификации нет, поэтому держите порт на доверенной сети/firewall.
   unitman-cache-registry:
     image: registry:2.8.3
     restart: always
     ports:
-      - "${UNITMAN_CACHE_REGISTRY_BIND_HOST:-127.0.0.1}:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}:5000"
+      - "${UNITMAN_CACHE_REGISTRY_BIND_HOST:-0.0.0.0}:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}:5000"
     volumes:
       - cacheregistrydata:/var/lib/registry
       - ./config/registry-cache.yml:/etc/docker/registry/config.yml:ro

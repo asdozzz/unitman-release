@@ -1,6 +1,7 @@
 #!/bin/sh
 # Установка сервера 2 (runner).
 #
+#   ./install-runner.sh <backend-host>
 #   ./install-runner.sh --version v1.2.4 --registry ghcr.io/owner <backend-host>
 #   ./install-runner.sh --offline ./unitman-release_v1.2.4.tar.gz <backend-host>
 #
@@ -12,6 +13,9 @@ cd "$ROOT_DIR"
 
 RUNTIME_HOME="${UNITMAN_HOME:-/opt/unitman}"
 RELEASES_DIR="$RUNTIME_HOME/.releases"
+DEFAULT_VERSION="stable"
+DEFAULT_REGISTRY="ghcr.io/asdozzz"
+
 VERSION=""
 PREFIX=""
 OFFLINE=""
@@ -24,14 +28,14 @@ usage() {
     cat <<'EOF'
 Использование: ./install-runner.sh [ОПЦИИ] <backend-host>
 
-  --version VERSION   версия релиза, например v1.2.4 (или stable)
-  --registry PREFIX   префикс реестра, например ghcr.io/owner
+  --version VERSION   версия релиза, например v1.2.4 (по умолчанию stable)
+  --registry PREFIX   префикс реестра (по умолчанию ghcr.io/asdozzz)
   --offline PATH      каталог или tar.gz с манифестами релиза
   --home DIR          каталог установки, по умолчанию /opt/unitman
   --yes, -y           без подтверждений
   -h, --help          эта справка
 
-backend-host — адрес API сервера 1, например https://unitman.example.com
+backend-host — адрес API сервера 1, например http://203.0.113.10:8082
 EOF
 }
 
@@ -81,9 +85,7 @@ if ! docker info --format '{{json .Runtimes}}' | grep -q 'sysbox-runc'; then
     die "Не найден docker runtime sysbox-runc. Установите sysbox и повторите."
 fi
 
-if [ -n "${GHCR_TOKEN:-}" ] && [ -n "${GHCR_USER:-}" ]; then
-    printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-fi
+ghcr_login
 
 # Уже установленный раннер обновляем тем же механизмом, что и upgrade-runner.sh.
 if [ -x "$RUNTIME_HOME/unitman-runner" ] && [ -f "$RUNTIME_HOME/config.json" ] && [ -z "$OFFLINE" ]; then
@@ -100,9 +102,9 @@ fi
 [ -n "$BACKEND_HOST" ] || { usage >&2; die "Укажите backend-host"; }
 
 PREFIX=${PREFIX:-${UNITMAN_IMAGE_PREFIX:-}}
-[ -n "$PREFIX" ] || die "Укажите --registry ghcr.io/owner или UNITMAN_IMAGE_PREFIX"
+[ -n "$PREFIX" ] || PREFIX="$DEFAULT_REGISTRY"
 REPO=$(release_repo "$PREFIX" "${UNITMAN_RELEASE_REPO:-}")
-[ -n "$VERSION" ] || die "Укажите --version (например v1.2.4)"
+[ -n "$VERSION" ] || VERSION="$DEFAULT_VERSION"
 
 mkdir -p "$RELEASES_DIR" "$RUNTIME_HOME/backups"
 BUNDLE="$RELEASES_DIR/.install-$$"

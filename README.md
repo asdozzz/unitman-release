@@ -1,12 +1,15 @@
 # Unitman release
 
-Приватный репозиторий релизов: workflow сборки, шаблоны compose, скрипты
-установки и клиентская документация. Исходников здесь нет.
+Публичный репозиторий релизов: workflow сборки, шаблоны compose, скрипты
+установки и клиентская документация. Исходников приложения здесь нет —
+репозитории с исходниками остаются приватными.
 
-Обновление клиента не требует архивов: манифесты, скрипты и бинарь раннера
-публикуются как OCI-образ `ghcr.io/<owner>/unitman-release:<версия>` в том же
-реестре, что и образы приложения. Клиент указывает версию, остальное делают
-`upgrade.sh` и `upgrade-runner.sh`.
+Все контейнерные образы публикуются в публичный GHCR `ghcr.io/<owner>`:
+установка и обновление не требуют `docker login` и GHCR-токенов. Манифесты,
+скрипты и бинарь раннера публикуются как OCI-образ
+`ghcr.io/<owner>/unitman-release:<версия>`. Клиент указывает версию (по
+умолчанию `stable`), остальное делают `install.sh`, `upgrade.sh` и
+`upgrade-runner.sh`.
 
 ## Как выпустить релиз
 
@@ -23,18 +26,19 @@
    OCI-релиз `ghcr.io/<owner>/unitman-release:<version>` и GitHub Release.
    GitHub App релиза должен иметь доступ к репозиторию `unitman-differ`,
    иначе сборка `workspace-ide` упадёт на checkout.
-4. Образы раннера (`unitman-unit`, `unitman-workspace`,
-   `unitman-workspace-ide`) сделать публичными — раннер тянет их без
-   `docker login`. `unitman-backend` и `unitman-front` остаются приватными:
-   клиенту выдаётся pull-токен GHCR для сервера backend.
+4. Все пакеты GHCR (`unitman-backend`, `unitman-front`, `unitman-unit`,
+   `unitman-workspace`, `unitman-workspace-ide`, `unitman-release`) должны быть
+   **public** — клиенты и раннеры тянут их без `docker login`. Видимость
+   задаётся один раз в настройках пакета и наследуется новыми тегами.
+   Исходные репозитории при этом остаются приватными.
 
 ## Что публикуется
 
 | Артефакт | Где | Назначение |
 | --- | --- | --- |
-| `unitman-backend`, `unitman-front` | GHCR **private**, тег `vX.Y.Z` | образы приложения, тег не перезаписывается |
+| `unitman-backend`, `unitman-front` | GHCR **public**, тег `vX.Y.Z` | образы приложения, тег не перезаписывается |
 | `unitman-unit`, `unitman-workspace`, `unitman-workspace-ide` | GHCR **public**, тег `vX.Y.Z` | образы раннера, тянутся без `docker login`; `unitman-workspace-ide` собирается из репозитория `unitman-differ` (`Dockerfile` в его корне) |
-| `unitman-release` | GHCR **public** (рекомендуется), теги `vX.Y.Z`, `X`, `X.Y`, `stable`/`rc` | манифесты, скрипты, `release.json`, `checksums.txt`, бинарь раннера |
+| `unitman-release` | GHCR **public**, теги `vX.Y.Z`, `X`, `X.Y`, `stable`/`rc` | манифесты, скрипты, `release.json`, `checksums.txt`, бинарь раннера |
 | GitHub Release | тег `vX.Y.Z` | те же файлы по отдельности и `unitman-release_vX.Y.Z.tar.gz` для offline |
 | `unitman-runner_*_linux_amd64.tar.gz` | GitHub Release | offline-установка раннера |
 
@@ -49,29 +53,54 @@ config/  runner/  release.json  checksums.txt  unitman-runner
 
 ## Сервер 1: установка
 
-Требования: Docker с compose v2, 4+ ГБ RAM, домен для фронта.
+Требования: Docker с compose v2, 4+ ГБ RAM, публичный IP или домен сервера
+(раннер всегда находится на другом хосте).
 
-Первичная установка без архива — одноразово получить скрипты (через git или
-GitHub Release), дальше всё делает `install.sh`:
-
-```sh
-git clone --branch v1.2.4 <repo-url> unitman-release
-cd unitman-release
-export GHCR_USER=<github-user>
-export GHCR_TOKEN=<token с read:packages>
-./install.sh --version v1.2.4 --registry ghcr.io/<owner>
-```
-
-Либо без git (нужны два файла релиза):
+Установка без GHCR-логина: по умолчанию берётся `stable` из `ghcr.io/asdozzz`.
+Достаточно одного файла `install.sh`:
 
 ```sh
-mkdir -p unitman && cd unitman && mkdir -p lib
-BASE=https://github.com/<owner>/unitman-release/releases/download/v1.2.4
-curl -fL -H "Authorization: Bearer $GITHUB_TOKEN" "$BASE/install.sh" -o install.sh
-curl -fL -H "Authorization: Bearer $GITHUB_TOKEN" "$BASE/lib/release.sh" -o lib/release.sh
+curl -fsSL https://raw.githubusercontent.com/asdozzz/unitman-release/main/install.sh -o install.sh
 chmod +x install.sh
-./install.sh --version v1.2.4 --registry ghcr.io/<owner>
+./install.sh --address 203.0.113.10
 ```
+
+Вместо `203.0.113.10` можно указать домен, например `unitman.example.com`.
+Это единственный обязательный адрес: из него и портов из `.env` автоматически
+строятся:
+
+| Переменная | Значение по умолчанию |
+| --- | --- |
+| `VITE_API_HOST` | `http://<address>:<UNITMAN_API_PORT>/api` (`:8082`) |
+| `VITE_CENTRIFUGE_HOST` | `ws://<address>:<UNITMAN_CENTRIFUGO_PORT>/connection/websocket` (`:8000`) |
+| `MINIO_PUBLIC_ENDPOINT` | `http://<address>:<MINIO_PORT>` (`:9000`) |
+| `UNITMAN_REGISTRY_PUBLIC_ADDRESS` | `<address>` (порт `UNITMAN_REGISTRY_PUBLIC_PORT`, `:5000`) |
+| `UNITMAN_CACHE_REGISTRY_PUBLIC_ADDRESS` | `<address>` (порт `UNITMAN_CACHE_REGISTRY_PUBLIC_PORT`, `:5001`) |
+
+Без `--address` скрипт спросит адрес в TTY, либо возьмёт
+`UNITMAN_PUBLIC_ADDRESS` из окружения/`.env`. Сейчас используются `http`/`ws`
+с разными портами; `https`/`wss` через reverse proxy пока не входит в схему.
+
+Конкретная версия, другой адрес или реестр:
+
+```sh
+./install.sh v1.2.4 --address unitman.example.com
+./install.sh v1.2.4 --address unitman.example.com --registry ghcr.io/<owner>
+```
+
+Либо через git:
+
+```sh
+git clone https://github.com/asdozzz/unitman-release.git
+cd unitman-release
+./install.sh
+```
+
+`install.sh` при отсутствии `lib/release.sh` сам скачает его из публичного
+репозитория, затем скачает публичный OCI-релиз. Образы `unitman-backend` и
+`unitman-front` тоже публичные, поэтому `docker login ghcr.io` и токены не
+нужны. `GHCR_USER`/`GHCR_TOKEN` (в окружении или `.env`) остаются опциональными
+для приватного зеркала или собственного реестра.
 
 `install.sh` скачает OCI-релиз, сгенерирует `.env` и секреты, создаст
 JWT-ключи в `secrets/jwt`, скачает образы, применит миграции, поднимет сервисы
@@ -105,8 +134,9 @@ curl -fsS http://127.0.0.1:8082/api/runner/list || true
 6. Только после этого пишет `UNITMAN_VERSION=v1.2.4` в `.env`.
 
 Опции: `--backup auto|always|never`, `--backup-dir DIR`, `--keep N`,
-`--registry PREFIX`, `--release-repo REPO`, `--yes`. При `--backup never`
-скрипт требует явного подтверждения.
+`--registry PREFIX`, `--release-repo REPO`, `--address HOST`, `--yes`.
+`--address` пересчитывает публичные URL и адреса реестров из одного адреса.
+При `--backup never` скрипт требует явного подтверждения.
 
 ### Откат
 
@@ -138,19 +168,25 @@ curl -fsS http://127.0.0.1:8082/api/runner/list || true
 
 ### Порты
 
-Порты Temporal (`7233`), Temporal UI (`8088`), MinIO (`9000`/`9001`) и
-Centrifugo (`8000`) по умолчанию биндятся только на loopback (`127.0.0.1`).
-Bind host переопределяется переменными `TEMPORAL_BIND_HOST`,
-`TEMPORAL_UI_BIND_HOST`, `MINIO_BIND_HOST`, `MINIO_CONSOLE_BIND_HOST` и
-`CENTRIFUGO_BIND_HOST`.
+Раннер всегда находится на другом хосте, поэтому сервисы, нужные раннеру и
+браузеру, по умолчанию публикуются на всех интерфейсах (`0.0.0.0`):
 
-- `127.0.0.1` (по умолчанию) — доступ только с этого хоста. Раннер, браузер и
-  внутренние сервисы используют имена и порты compose-сети, поэтому
-  межсервисная связность не меняется.
-- Внешний доступ — через reverse proxy (nginx/traefik) на том же хосте: прокси
-  слушает 443, контейнеры остаются на loopback.
-- `0.0.0.0` — явный opt-in. Используйте только за файрволом/прокси, которым вы
-  управляете.
+- front — `80`, API — `8082`;
+- Temporal — `7233`, MinIO API — `9000`, Centrifugo — `8000`;
+- `unitman-registry` — `5000`, `unitman-cache-registry` — `5001`.
+
+Temporal UI (`8088`), консоль MinIO (`9001`) и UI локальных реестров (`5002`)
+остаются на loopback (`127.0.0.1`). Bind host переопределяется переменными
+`TEMPORAL_BIND_HOST`, `TEMPORAL_UI_BIND_HOST`, `MINIO_BIND_HOST`,
+`MINIO_CONSOLE_BIND_HOST`, `CENTRIFUGO_BIND_HOST`,
+`UNITMAN_REGISTRY_BIND_HOST`, `UNITMAN_CACHE_REGISTRY_BIND_HOST`,
+`UNITMAN_REGISTRY_UI_BIND_HOST`.
+
+У Temporal и обоих реестров нет аутентификации, а у реестров разрешено удаление
+(`storage.delete.enabled: true`). Порты `7233`, `5000`, `5001` должны быть
+доступны раннеру, но не должны быть открыты в интернет: используйте доверенную
+сеть/VPN или firewall. Схема публикации сейчас `http`/`ws` с отдельными
+портами; TLS/reverse proxy — отдельная задача.
 
 ### Centrifugo
 
@@ -175,22 +211,13 @@ docker compose --env-file .env -f compose.backend.yaml logs centrifugo | tail
 ## Реестр образов: доступ и экспозиция
 
 `unitman-registry` (`registry:2.8.3` + `config/registry.yml`) — pull-through
-кеш Docker Hub для раннера. Публикуемый порт по умолчанию привязан к loopback:
+кеш Docker Hub для раннера. Слушает `0.0.0.0:${UNITMAN_REGISTRY_PUBLIC_PORT:-5000}`,
+адрес для раннера — `UNITMAN_REGISTRY_PUBLIC_ADDRESS`, который автоматически
+равен `UNITMAN_PUBLIC_ADDRESS`.
 
-```yaml
-ports:
-  - "${UNITMAN_REGISTRY_BIND_HOST:-127.0.0.1}:${UNITMAN_REGISTRY_PUBLIC_PORT:-5000}:5000"
-```
-
-Так реестр доступен только с самого сервера 1. Раннер обращается к нему через
-reverse proxy (предпочтительно) или через `UNITMAN_REGISTRY_PUBLIC_ADDRESS`,
-указывающий на этот прокси.
-
-Если прямой доступ всё же нужен, задайте в `.env`
-`UNITMAN_REGISTRY_BIND_HOST=0.0.0.0` — это явный opt-in. Перед публичным
-открытием проверьте `config/registry.yml`: аутентификация там не настроена, а
-`storage.delete.enabled: true` разрешает удаление манифестов. Не выставляйте
-реестр в интернет без аутентификации (`htpasswd`/token) и TLS-прокси.
+У реестра нет аутентификации, а `storage.delete.enabled: true` разрешает
+удаление манифестов. Не открывайте порт `5000` в интернет без доверенной
+сети/firewall или аутентифицированного TLS-прокси.
 
 ### Реестр кэша сборки
 
@@ -199,16 +226,12 @@ reverse proxy (предпочтительно) или через `UNITMAN_REGIST
 `cache_from`/`cache_to`. Pull-through прокси выше push не принимает (`405`),
 поэтому хранилище кэша не может жить в нём.
 
-```yaml
-ports:
-  - "${UNITMAN_CACHE_REGISTRY_BIND_HOST:-127.0.0.1}:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}:5000"
-```
-
-Адрес уходит раннеру при регистрации: `UNITMAN_CACHE_REGISTRY_PUBLIC_ADDRESS`
-(пусто = хост регистрации) и `UNITMAN_CACHE_REGISTRY_PUBLIC_PORT` (по умолчанию
-`5001`). Раннер обязан видеть этот порт; для внешнего доступа — reverse proxy и
-явный opt-in `UNITMAN_CACHE_REGISTRY_BIND_HOST=0.0.0.0`. Аутентификации нет:
-не выставляйте напрямую в интернет.
+Кэш-реестр всегда находится рядом с backend. Он слушает
+`0.0.0.0:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}`, а его адрес для раннера
+(`UNITMAN_CACHE_REGISTRY_PUBLIC_ADDRESS`) автоматически равен
+`UNITMAN_PUBLIC_ADDRESS`; отдельного адреса задавать не нужно. Раннер получает
+`cacheRegistryHost` и `ports.cacheRegistry` при регистрации. Аутентификации
+нет: не открывайте порт `5001` в интернет.
 
 ### UI локальных реестров
 
@@ -222,9 +245,8 @@ ports:
 ```
 
 Маршруты внутри UI: `/registry/cache/` → `unitman-cache-registry:5000`,
-`/registry/proxy/` → `unitman-registry:5000`. Порты 5000/5001 при этом остаются
-на loopback, а CORS в реестрах не нужен. Адрес по умолчанию —
-`http://127.0.0.1:5002`. Для удалённого доступа используйте SSH-тоннель
+`/registry/proxy/` → `unitman-registry:5000`. Сам UI остаётся на loopback, CORS
+в реестрах не нужен. Адрес по умолчанию — `http://127.0.0.1:5002`. Для удалённого доступа используйте SSH-тоннель
 (`ssh -L 5002:127.0.0.1:5002 <server>`) либо reverse proxy с basic auth:
 собственной аутентификации у UI нет, а удаление разрешено.
 
@@ -241,7 +263,9 @@ ports:
 Требования: Docker, `sysbox-runc`, доступ к API, Temporal и реестру сервера 1.
 
 ```sh
-./install-runner.sh --version v1.2.4 --registry ghcr.io/<owner> <backend-host>
+./install-runner.sh http://203.0.113.10:8082
+# версия и реестр по умолчанию: stable и ghcr.io/asdozzz
+./install-runner.sh --version v1.2.4 --registry ghcr.io/<owner> http://203.0.113.10:8082
 ```
 
 Скрипт проверит sysbox, скачает бинарь из OCI-релиза, зарегистрирует раннер

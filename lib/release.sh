@@ -47,6 +47,60 @@ env_get() {
         | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//"
 }
 
+# ghcr_login — опциональный логин в GHCR с GHCR_USER/GHCR_TOKEN из окружения
+# или $ENV_FILE. Для публичных образов ghcr.io/asdozzz не нужен; нужен только
+# для приватного зеркала/собственного реестра (токен со scope read:packages).
+# Пустые значения не ошибка — допускается заранее выполненный docker login.
+ghcr_login() {
+    ghcr_user=${GHCR_USER:-}
+    ghcr_token=${GHCR_TOKEN:-}
+    if { [ -z "$ghcr_user" ] || [ -z "$ghcr_token" ]; } \
+        && [ -n "${ENV_FILE:-}" ] && [ -f "$ENV_FILE" ]; then
+        [ -n "$ghcr_user" ] || ghcr_user=$(env_get GHCR_USER)
+        [ -n "$ghcr_token" ] || ghcr_token=$(env_get GHCR_TOKEN)
+    fi
+    [ -n "$ghcr_user" ] && [ -n "$ghcr_token" ] || return 0
+    need docker
+    log "Логин в GHCR как $ghcr_user"
+    printf '%s' "$ghcr_token" | docker login ghcr.io -u "$ghcr_user" --password-stdin >/dev/null \
+        || die "Не удалось войти в ghcr.io как $ghcr_user (проверьте GHCR_USER/GHCR_TOKEN и scope read:packages)"
+}
+
+# apply_public_address [ADDRESS] — строит публичные URL и адреса реестров из
+# единого UNITMAN_PUBLIC_ADDRESS (IP или домен без схемы и порта). Порты
+# берутся из UNITMAN_API_PORT, UNITMAN_CENTRIFUGO_PORT, MINIO_PORT и
+# UNITMAN_*_REGISTRY_PUBLIC_PORT; кэш-реестр всегда на том же адресе, что backend.
+apply_public_address() {
+    address=${1:-${UNITMAN_PUBLIC_ADDRESS:-}}
+    [ -n "$address" ] || address=$(env_get UNITMAN_PUBLIC_ADDRESS)
+    [ -n "$address" ] || return 0
+    case "$address" in
+        *://*|*/*|*:*|*' '*)
+            die "UNITMAN_PUBLIC_ADDRESS должен быть IP или доменом без схемы и порта: $address"
+            ;;
+    esac
+
+    api_port=$(env_get UNITMAN_API_PORT)
+    : "${api_port:=8082}"
+    centrifugo_port=$(env_get UNITMAN_CENTRIFUGO_PORT)
+    : "${centrifugo_port:=8000}"
+    minio_port=$(env_get MINIO_PORT)
+    : "${minio_port:=9000}"
+    registry_port=$(env_get UNITMAN_REGISTRY_PUBLIC_PORT)
+    : "${registry_port:=5000}"
+    cache_registry_port=$(env_get UNITMAN_CACHE_REGISTRY_PUBLIC_PORT)
+    : "${cache_registry_port:=5001}"
+
+    env_set UNITMAN_PUBLIC_ADDRESS "$address"
+    env_set VITE_API_HOST "http://${address}:${api_port}/api"
+    env_set VITE_CENTRIFUGE_HOST "ws://${address}:${centrifugo_port}/connection/websocket"
+    env_set MINIO_PUBLIC_ENDPOINT "http://${address}:${minio_port}"
+    env_set UNITMAN_REGISTRY_PUBLIC_ADDRESS "$address"
+    env_set UNITMAN_CACHE_REGISTRY_PUBLIC_ADDRESS "$address"
+
+    log "Публичный адрес $address: API :$api_port, Centrifugo :$centrifugo_port, MinIO :$minio_port, реестры :$registry_port и :$cache_registry_port"
+}
+
 # env_set KEY VALUE — атомарно заменяет или добавляет строку в $ENV_FILE.
 env_set() {
     key=$1

@@ -22,6 +22,7 @@ BACKUP_DIR_OVERRIDE=""
 KEEP=""
 PREFIX_OVERRIDE=""
 REPO_OVERRIDE=""
+PUBLIC_ADDRESS=""
 TARGET=""
 MODE="upgrade"
 RESTORE_DB=1
@@ -48,6 +49,8 @@ CHANNEL     stable (или другой мутабельный указател�
   --keep N              сколько бэкапов хранить (по умолчанию BACKUP_KEEP или 5)
   --registry PREFIX     префикс реестра, например ghcr.io/owner
   --release-repo REPO   репозиторий релиза, по умолчанию <prefix>/unitman-release
+  --address HOST        публичный IP или домен без схемы/порта (обновляет
+                        вычисляемые URL API/Centrifugo/MinIO и адреса реестров)
   --yes, -y             без интерактивных подтверждений
   -h, --help            эта справка
 EOF
@@ -98,6 +101,11 @@ while [ "$#" -gt 0 ]; do
             REPO_OVERRIDE="$2"
             shift 2
             ;;
+        --address|--public-address)
+            [ "$#" -ge 2 ] || die "--address требует значение"
+            PUBLIC_ADDRESS="$2"
+            shift 2
+            ;;
         --yes|-y)
             ASSUME_YES=1
             shift
@@ -123,6 +131,14 @@ need docker
 need curl
 docker compose version >/dev/null 2>&1 || die "Нужен docker compose v2"
 [ -f "$ENV_FILE" ] || die "Нет $ENV_FILE: сначала выполните install.sh"
+
+if [ -n "$PUBLIC_ADDRESS" ]; then
+    apply_public_address "$PUBLIC_ADDRESS"
+else
+    apply_public_address
+fi
+
+ghcr_login
 
 compose() {
     docker compose --env-file "$ENV_FILE" -f "$ROOT_DIR/$COMPOSE_FILE" "$@"

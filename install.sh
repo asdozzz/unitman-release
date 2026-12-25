@@ -1,7 +1,8 @@
 #!/bin/sh
 # Установка сервера 1 (backend + front).
 #
-# Установка версии:  ./install.sh --version v1.2.4 --registry ghcr.io/<owner>
+# Установка версии:  ./install.sh [VERSION] [--address IP|DOMAIN] [--registry PREFIX]
+# По умолчанию:      stable из ghcr.io/asdozzz; адрес спрашивается интерактивно
 # Обновление:        ./upgrade.sh v1.2.4
 # Без сети (архив):  ./install.sh --offline ./unitman-release_v1.2.4.tar.gz
 #
@@ -16,25 +17,51 @@ ENV_FILE="${ENV_FILE:-.env}"
 RELEASES_DIR="$ROOT_DIR/.releases"
 COMPOSE_FILE="compose.backend.yaml"
 
+DEFAULT_VERSION="stable"
+DEFAULT_REGISTRY="ghcr.io/asdozzz"
+RELEASE_LIB_URL="https://raw.githubusercontent.com/asdozzz/unitman-release/main/lib/release.sh"
+
 VERSION=""
 PREFIX=""
 OFFLINE=""
+PUBLIC_ADDRESS=""
 ASSUME_YES=0
 
-. "$ROOT_DIR/lib/release.sh"
+if [ -f "$ROOT_DIR/lib/release.sh" ]; then
+    . "$ROOT_DIR/lib/release.sh"
+elif [ -f "$ROOT_DIR/release.sh" ]; then
+    # GitHub Release хранит ассеты плоско: lib/release.sh скачивается как release.sh.
+    . "$ROOT_DIR/release.sh"
+else
+    # Однофайловая установка из публичного репозитория: докачиваем только lib.
+    command -v curl >/dev/null 2>&1 || {
+        printf '%s\n' "Не найдено: curl" >&2
+        exit 1
+    }
+    mkdir -p "$ROOT_DIR/lib"
+    curl -fsSL "$RELEASE_LIB_URL" -o "$ROOT_DIR/lib/release.sh" || {
+        rm -f "$ROOT_DIR/lib/release.sh"
+        printf '%s\n' "Не удалось скачать $RELEASE_LIB_URL" >&2
+        exit 1
+    }
+    . "$ROOT_DIR/lib/release.sh"
+fi
 
 usage() {
     cat <<'EOF'
-Использование: ./install.sh [ОПЦИИ]
+Использование: ./install.sh [VERSION] [ОПЦИИ]
 
-  --version VERSION   версия релиза, например v1.2.4 (или stable)
-  --registry PREFIX   префикс реестра, например ghcr.io/owner
+  VERSION             версия релиза, например v1.2.4 (по умолчанию stable)
+  --version VERSION   то же, что позиционный аргумент
+  --address HOST      публичный IP или домен сервера без схемы и порта;
+                      из него строятся URL API/Centrifugo/MinIO и адреса реестров
+  --registry PREFIX   префикс реестра (по умолчанию ghcr.io/asdozzz)
   --offline PATH      каталог или tar.gz с манифестами релиза (без GHCR)
   --yes, -y           без интерактивных подтверждений
   -h, --help          эта справка
 
-Без --offline требуется docker login ghcr.io (переменные GHCR_USER/GHCR_TOKEN
-подхватываются автоматически).
+Образы в ghcr.io/asdozzz публичные, docker login не нужен. GHCR_USER/GHCR_TOKEN
+опциональны и нужны только для приватного зеркала/собственного реестра.
 EOF
 }
 
@@ -45,9 +72,18 @@ while [ "$#" -gt 0 ]; do
             VERSION="$2"
             shift 2
             ;;
+        v[0-9]*|[0-9]*|stable|rc|latest)
+            VERSION="$1"
+            shift
+            ;;
         --registry)
             [ "$#" -ge 2 ] || die "--registry требует значение"
             PREFIX="$2"
+            shift 2
+            ;;
+        --address|--public-address)
+            [ "$#" -ge 2 ] || die "--address требует значение"
+            PUBLIC_ADDRESS="$2"
             shift 2
             ;;
         --offline)
@@ -76,10 +112,7 @@ need curl
 need openssl
 docker compose version >/dev/null 2>&1 || die "Нужен docker compose v2"
 
-if [ -n "${GHCR_TOKEN:-}" ] && [ -n "${GHCR_USER:-}" ]; then
-    log "Логин в GHCR как $GHCR_USER"
-    printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-fi
+ghcr_login
 
 if [ -f "$ENV_FILE" ] && [ -n "$OFFLINE" ]; then
     die "Установка уже есть: offline-обновление выполняется через upgrade.sh с UNITMAN_RELEASE_REPO, указывающим на локальный реестр"
@@ -91,13 +124,19 @@ fi
 
 if [ -f "$ENV_FILE" ] && [ -z "$OFFLINE" ]; then
     CURRENT_VERSION=$(env_get UNITMAN_VERSION)
-    [ -n "$VERSION" ] || die "Установка уже есть ($CURRENT_VERSION): укажите --version для обновления"
+    [ -n "$VERSION" ] || die "Установка уже есть ($CURRENT_VERSION): укажите версию для обновления (например ./install.sh v1.2.4)"
     TARGET="$VERSION"
 
     if [ -f "$ROOT_DIR/upgrade.sh" ]; then
         log "Установка уже есть ($CURRENT_VERSION): передаю управление upgrade.sh"
         if [ "$ASSUME_YES" = "1" ]; then
+            if [ -n "$PUBLIC_ADDRESS" ]; then
+                exec "$ROOT_DIR/upgrade.sh" --yes --address "$PUBLIC_ADDRESS" "$TARGET"
+            fi
             exec "$ROOT_DIR/upgrade.sh" --yes "$TARGET"
+        fi
+        if [ -n "$PUBLIC_ADDRESS" ]; then
+            exec "$ROOT_DIR/upgrade.sh" --address "$PUBLIC_ADDRESS" "$TARGET"
         fi
         exec "$ROOT_DIR/upgrade.sh" "$TARGET"
     fi
@@ -108,13 +147,13 @@ fi
 # --------------------------------------------------------------------------
 
 PREFIX=${PREFIX:-$(env_get UNITMAN_IMAGE_PREFIX)}
-[ -n "$PREFIX" ] || die "Укажите --registry ghcr.io/owner или UNITMAN_IMAGE_PREFIX в .env"
+[ -n "$PREFIX" ] || PREFIX="$DEFAULT_REGISTRY"
 case "$PREFIX" in
     *CHANGE_ME*) die "--registry не заполнен" ;;
 esac
 
 REPO=$(release_repo "$PREFIX" "$(env_get UNITMAN_RELEASE_REPO)")
-[ -n "$VERSION" ] || die "Укажите --version (например v1.2.4)"
+[ -n "$VERSION" ] || VERSION="$DEFAULT_VERSION"
 
 mkdir -p "$RELEASES_DIR"
 BUNDLE="$RELEASES_DIR/.install-$$"
@@ -184,11 +223,20 @@ if [ ! -f "$ENV_FILE" ]; then
     env_set UNITMAN_IMAGE_PREFIX "$PREFIX"
 
     chmod 600 "$ENV_FILE"
-    log "Проверьте в $ENV_FILE: UNITMAN_REGISTRY_PUBLIC_ADDRESS, VITE_API_HOST, VITE_CENTRIFUGE_HOST."
 else
     env_set UNITMAN_VERSION "$RESOLVED"
     env_set UNITMAN_IMAGE_PREFIX "$PREFIX"
 fi
+
+if [ -z "$PUBLIC_ADDRESS" ]; then
+    PUBLIC_ADDRESS=${UNITMAN_PUBLIC_ADDRESS:-$(env_get UNITMAN_PUBLIC_ADDRESS)}
+fi
+if [ -z "$PUBLIC_ADDRESS" ] && [ "$ASSUME_YES" != "1" ] && [ -t 0 ]; then
+    printf 'Публичный адрес сервера (IP или домен, без схемы и порта): '
+    read -r PUBLIC_ADDRESS || PUBLIC_ADDRESS=""
+fi
+[ -n "$PUBLIC_ADDRESS" ] || die "Укажите --address <IP|домен> или UNITMAN_PUBLIC_ADDRESS"
+apply_public_address "$PUBLIC_ADDRESS"
 
 # All required secrets are generated once and never overwritten on upgrade.
 # Values are never printed; output only names variables that were generated.
@@ -261,7 +309,9 @@ if [ -n "$OFFLINE" ]; then
     log "Offline-режим: образы не скачиваются, используются локальные"
 else
     log "Скачиваю образы $RESOLVED"
-    compose pull
+    if ! compose pull; then
+        die "Не удалось скачать образы $RESOLVED. Если используется приватный реестр/зеркало и ошибка unauthorized: выполните docker login ghcr.io с токеном scope read:packages или задайте GHCR_USER/GHCR_TOKEN в окружении/.env."
+    fi
 fi
 
 # Web Push не работает без VAPID-пары: публичный ключ отдаётся фронтенду,
