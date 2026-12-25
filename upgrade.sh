@@ -140,6 +140,8 @@ fi
 
 ghcr_login
 
+ensure_shared_network
+
 compose() {
     docker compose --env-file "$ENV_FILE" -f "$ROOT_DIR/$COMPOSE_FILE" "$@"
 }

@@ -87,6 +87,8 @@ fi
 
 ghcr_login
 
+ensure_shared_network
+
 # Уже установленный раннер обновляем тем же механизмом, что и upgrade-runner.sh.
 if [ -x "$RUNTIME_HOME/unitman-runner" ] && [ -f "$RUNTIME_HOME/config.json" ] && [ -z "$OFFLINE" ]; then
     [ -n "$VERSION" ] || die "Раннер уже установлен: укажите --version для обновления"

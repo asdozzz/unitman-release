@@ -66,6 +66,16 @@ ghcr_login() {
         || die "Не удалось войти в ghcr.io как $ghcr_user (проверьте GHCR_USER/GHCR_TOKEN и scope read:packages)"
 }
 
+# ensure_shared_network — создаёт docker-сеть unitman_default, если её нет.
+# Compose подключает её как external: true, поэтому не падает на уже
+# существующей сети без compose-меток (например, созданной вручную).
+ensure_shared_network() {
+    if ! docker network inspect unitman_default >/dev/null 2>&1; then
+        docker network create unitman_default >/dev/null \
+            || die "Не удалось создать docker-сеть unitman_default"
+    fi
+}
+
 # apply_public_address [ADDRESS] — строит публичные URL и адреса реестров из
 # единого UNITMAN_PUBLIC_ADDRESS (IP или домен без схемы и порта). Порты
 # берутся из UNITMAN_API_PORT, UNITMAN_CENTRIFUGO_PORT, MINIO_PORT и

@@ -359,4 +359,7 @@ volumes:
 
 networks:
   default:
+    # Сеть создают install.sh/upgrade.sh (идемпотентно). external: true
+    # позволяет использовать уже существующую сеть без compose-меток.
     name: unitman_default
+    external: true

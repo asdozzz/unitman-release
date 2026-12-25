@@ -305,6 +305,8 @@ compose() {
     docker compose --env-file "$ENV_FILE" -f "$ROOT_DIR/$COMPOSE_FILE" "$@"
 }
 
+ensure_shared_network
+
 if [ -n "$OFFLINE" ]; then
     log "Offline-режим: образы не скачиваются, используются локальные"
 else

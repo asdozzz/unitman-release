@@ -16,7 +16,9 @@ services:
       - "${UNITMAN_RUNNER_PROXY_PORT:-8087}:80"
 
 networks:
-  # Сеть, в которую runner подключает контейнеры юнитов.
-  # Создаётся на хосте раннера при первом `docker compose up`.
+  # Сеть, в которую runner подключает контейнеры юнитов. Создаётся
+  # install-runner.sh/upgrade-runner.sh; external: true позволяет использовать
+  # существующую сеть без compose-меток.
   default:
     name: unitman_default
+    external: true

@@ -112,6 +112,8 @@ mkdir -p "$RELEASES_DIR" "$BACKUP_DIR"
 
 ghcr_login
 
+ensure_shared_network
+
 restart_runner() {
     if [ "$NO_RESTART" = "1" ]; then
         log "Перезапуск пропущен (--no-restart)"
