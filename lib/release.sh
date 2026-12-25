@@ -66,6 +66,90 @@ ghcr_login() {
         || die "Не удалось войти в ghcr.io как $ghcr_user (проверьте GHCR_USER/GHCR_TOKEN и scope read:packages)"
 }
 
+# port_in_use PORT — истина, если TCP-порт уже слушается на хосте.
+port_in_use() {
+    port=$1
+    if command -v ss >/dev/null 2>&1; then
+        [ -n "$(ss -H -ltn "sport = :${port}" 2>/dev/null)" ]
+        return $?
+    fi
+    hex=$(printf '%04X' "$port")
+    awk -v h="$hex" '
+        FNR > 1 {
+            split($2, a, ":")
+            if ($4 == "0A" && toupper(a[2]) == h) { found = 1; exit }
+        }
+        END { exit(found ? 0 : 1) }
+    ' /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
+# own_project_ports [PROJECT] — host-порты, уже опубликованные запущенными
+# контейнерами compose-проекта (по умолчанию unitman). При обновлении их не
+# считаем конфликтом: compose пересоздаст свои контейнеры.
+own_project_ports() {
+    project=${1:-unitman}
+    docker ps -q --filter "label=com.docker.compose.project=${project}" 2>/dev/null \
+        | while IFS= read -r cid; do
+            [ -n "$cid" ] || continue
+            docker inspect --format '{{range $p, $conf := .NetworkSettings.Ports}}{{range $conf}}{{println .HostPort}}{{end}}{{end}}' "$cid" 2>/dev/null || true
+        done \
+        | sort -u
+}
+
+# check_required_ports — проверяет занятость всех host-портов backend из .env.
+# Порты своих контейнеров проекта unitman не считаются конфликтом. При
+# конфликте печатает конкретные переменные .env, которые нужно изменить.
+check_required_ports() {
+    own_ports=$(own_project_ports unitman)
+    conflicts=""
+
+    while IFS='|' read -r var service default_port; do
+        [ -n "$var" ] || continue
+        port=$(env_get "$var")
+        [ -n "$port" ] || port=$default_port
+        case "$port" in
+            ''|*[!0-9]*)
+                die "Некорректный порт в $ENV_FILE: ${var}=${port}"
+                ;;
+        esac
+        if printf '%s\n' "$own_ports" | grep -qx "$port"; then
+            continue
+        fi
+        if port_in_use "$port"; then
+            conflicts="${conflicts}${var}|${port}|${service}
+"
+        fi
+    done <<'PORTS'
+UNITMAN_FRONT_PORT|front|80
+UNITMAN_API_PORT|web (API)|8082
+UNITMAN_CENTRIFUGO_PORT|centrifugo|8000
+MINIO_PORT|minio (API)|9000
+MINIO_CONSOLE_PORT|minio (консоль)|9001
+UNITMAN_TEMPORAL_PUBLIC_PORT|temporal|7233
+TEMPORAL_UI_PORT|temporal-ui|8088
+UNITMAN_REGISTRY_PUBLIC_PORT|unitman-registry|5000
+UNITMAN_CACHE_REGISTRY_PUBLIC_PORT|unitman-cache-registry|5001
+UNITMAN_REGISTRY_UI_PUBLIC_PORT|unitman-registry-ui|5002
+PORTS
+
+    [ -n "$conflicts" ] || return 0
+
+    {
+        printf '%s\n' "Заняты порты, необходимые Unitman:"
+        printf '%s\n' "$conflicts" | while IFS='|' read -r var port service; do
+            [ -n "$var" ] || continue
+            printf '  - %s: порт %s занят (%s)\n' "$var" "$port" "$service"
+        done
+        printf '\n%s\n' "Замените занятые порты в $ENV_FILE и повторите запуск:"
+        printf '%s\n' "$conflicts" | while IFS='|' read -r var port service; do
+            [ -n "$var" ] || continue
+            printf '  %s=<свободный_порт>  # сейчас %s (%s)\n' "$var" "$port" "$service"
+        done
+        printf '\n%s\n' "После изменения портов перезапустите скрипт: вычисляемые URL и адреса реестров пересчитаются автоматически."
+    } >&2
+    die "Освободите порты или измените переменные в $ENV_FILE"
+}
+
 # ensure_shared_network — создаёт docker-сеть unitman_default, если её нет.
 # Compose подключает её как external: true, поэтому не падает на уже
 # существующей сети без compose-меток (например, созданной вручную).

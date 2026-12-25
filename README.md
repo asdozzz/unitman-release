@@ -85,6 +85,18 @@ chmod +x install.sh
 compose как внешнюю (`external: true`), поэтому установка не конфликтует с уже
 существующей сетью с таким именем.
 
+Перед установкой и обновлением `install.sh`/`upgrade.sh` проверяют занятость
+всех host-портов backend (`UNITMAN_FRONT_PORT`, `UNITMAN_API_PORT`,
+`UNITMAN_CENTRIFUGO_PORT`, `MINIO_PORT`, `MINIO_CONSOLE_PORT`,
+`UNITMAN_TEMPORAL_PUBLIC_PORT`, `TEMPORAL_UI_PORT`,
+`UNITMAN_REGISTRY_PUBLIC_PORT`, `UNITMAN_CACHE_REGISTRY_PUBLIC_PORT`,
+`UNITMAN_REGISTRY_UI_PUBLIC_PORT`). Если порт занят, скрипт перечислит
+переменные для `.env` и остановится до запуска контейнеров; после правки
+`.env` достаточно повторить тот же запуск. На время первичной установки
+создаётся маркер `.install-in-progress`: повторный `install.sh` продолжит
+начатую установку, а не перейдёт в режим обновления. После успеха маркер
+удаляется.
+
 Конкретная версия, другой адрес или реестр:
 
 ```sh

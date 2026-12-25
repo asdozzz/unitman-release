@@ -79,13 +79,14 @@ services:
       POSTGRES_USER: temporal
       POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:-temporal}
       POSTGRES_SEEDS: temporal-postgres
-      BIND_ON_IP: 0.0.0.0
+      # BIND_ON_IP не задаём: entrypoint temporalio/auto-setup сам выбирает IP
+      # контейнера. 0.0.0.0 без TEMPORAL_BROADCAST_ADDRESS ломает ringpop.
     ports:
       # Backend and runner are on different hosts, so Temporal is published on
       # all interfaces by default; keep it behind a firewall/trusted network.
       - "${TEMPORAL_BIND_HOST:-0.0.0.0}:${UNITMAN_TEMPORAL_PUBLIC_PORT:-7233}:7233"
     healthcheck:
-      test: ["CMD", "nc", "-z", "localhost", "7233"]
+      test: ["CMD-SHELL", "nc -z $$HOSTNAME 7233"]
       interval: 10s
       timeout: 5s
       retries: 30

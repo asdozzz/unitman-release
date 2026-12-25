@@ -137,6 +137,7 @@ if [ -n "$PUBLIC_ADDRESS" ]; then
 else
     apply_public_address
 fi
+check_required_ports
 
 ghcr_login
 

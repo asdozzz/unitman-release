@@ -15,6 +15,7 @@ cd "$ROOT_DIR"
 
 ENV_FILE="${ENV_FILE:-.env}"
 RELEASES_DIR="$ROOT_DIR/.releases"
+INSTALL_IN_PROGRESS="$ROOT_DIR/.install-in-progress"
 COMPOSE_FILE="compose.backend.yaml"
 
 DEFAULT_VERSION="stable"
@@ -114,7 +115,7 @@ docker compose version >/dev/null 2>&1 || die "Нужен docker compose v2"
 
 ghcr_login
 
-if [ -f "$ENV_FILE" ] && [ -n "$OFFLINE" ]; then
+if [ -f "$ENV_FILE" ] && [ -n "$OFFLINE" ] && [ ! -f "$INSTALL_IN_PROGRESS" ]; then
     die "Установка уже есть: offline-обновление выполняется через upgrade.sh с UNITMAN_RELEASE_REPO, указывающим на локальный реестр"
 fi
 
@@ -122,7 +123,7 @@ fi
 # Уже установлено: обновление по версии
 # --------------------------------------------------------------------------
 
-if [ -f "$ENV_FILE" ] && [ -z "$OFFLINE" ]; then
+if [ -f "$ENV_FILE" ] && [ -z "$OFFLINE" ] && [ ! -f "$INSTALL_IN_PROGRESS" ]; then
     CURRENT_VERSION=$(env_get UNITMAN_VERSION)
     [ -n "$VERSION" ] || die "Установка уже есть ($CURRENT_VERSION): укажите версию для обновления (например ./install.sh v1.2.4)"
     TARGET="$VERSION"
@@ -141,6 +142,10 @@ if [ -f "$ENV_FILE" ] && [ -z "$OFFLINE" ]; then
         exec "$ROOT_DIR/upgrade.sh" "$TARGET"
     fi
 fi
+
+# Маркер незавершённой первичной установки: после исправления .env (например,
+# занятого порта) повторный install.sh продолжит установку, а не уйдёт в upgrade.
+: > "$INSTALL_IN_PROGRESS"
 
 # --------------------------------------------------------------------------
 # Получение манифестов
@@ -237,6 +242,7 @@ if [ -z "$PUBLIC_ADDRESS" ] && [ "$ASSUME_YES" != "1" ] && [ -t 0 ]; then
 fi
 [ -n "$PUBLIC_ADDRESS" ] || die "Укажите --address <IP|домен> или UNITMAN_PUBLIC_ADDRESS"
 apply_public_address "$PUBLIC_ADDRESS"
+check_required_ports
 
 # All required secrets are generated once and never overwritten on upgrade.
 # Values are never printed; output only names variables that were generated.
@@ -390,6 +396,7 @@ for image in unit workspace workspace-ide; do
     fi
 done
 
+rm -f "$INSTALL_IN_PROGRESS"
 log "Готово: $RESOLVED"
 log "Проверьте:"
 log "  docker compose --env-file $ENV_FILE -f $COMPOSE_FILE ps"
