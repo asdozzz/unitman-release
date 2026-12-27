@@ -358,10 +358,14 @@ chmod +x unitman-runner.sh
 ./unitman-runner.sh install http://203.0.113.10:8082
 ```
 
-Под root раннер ставится в `/opt/unitman` как systemd-юнит. Если запустить
-скрипт без root, он установится в `$HOME/.local/share/unitman` (или в `--home
-DIR`), systemd-юнит создаваться не будет, а раннер запустится в фоне. Для
-системного сервиса с автозапуском запускайте установку через `sudo`.
+По умолчанию все файлы раннера (`unitman-runner`, `config.json`, `.releases/`,
+`backups/`, `projects/`, `workspaces/`, логи и состояние) создаются в той же
+директории, где лежит сам `unitman-runner.sh`. Под root дополнительно создаётся
+systemd-юнит с путями на эту директорию; без root systemd-юнит не создаётся, а
+раннер запускается в фоне. Для системного сервиса с автозапуском запускайте
+установку через `sudo` из нужного каталога.
+
+Другой каталог можно задать явно через `--home DIR` или `UNITMAN_HOME=DIR`.
 
 `unitman-runner.sh` при отсутствии `lib/release.sh` сам скачает его из
 публичного репозитория. Конкретная версия, реестр или каталог установки:
@@ -382,23 +386,23 @@ docker-сеть `unitman_default`, запустит systemd-юнит (под roo
 Запуск и остановка:
 
 ```sh
-/opt/unitman/unitman-runner.sh start
-/opt/unitman/unitman-runner.sh stop
+./unitman-runner.sh start
+./unitman-runner.sh stop
 ```
 
-Под root при установленном systemd-юните используются `systemctl start/stop
-unitman-runner`, иначе — фоновый `unitman-runner start/stop` в каталоге
-установки. Обе команды также поднимают/останавливают nginx-прокси compose и не
-меняют `config.json`.
+Команды выполняются из каталога установки. Под root при установленном
+systemd-юните используются `systemctl start/stop unitman-runner`, иначе —
+фоновый `unitman-runner start/stop` в каталоге установки. Обе команды также
+поднимают/останавливают nginx-прокси compose и не меняют `config.json`.
 
 Обновление:
 
 ```sh
-/opt/unitman/unitman-runner.sh update v1.2.4
+./unitman-runner.sh update v1.2.4
 # или штатной командой самого раннера:
-/opt/unitman/unitman-runner update --version v1.2.4
+./unitman-runner update --version v1.2.4
 # последняя stable:
-/opt/unitman/unitman-runner.sh update --channel stable
+./unitman-runner.sh update --channel stable
 ```
 
 Бинарь скачивается из того же OCI-релиза, сверяется по `checksums.txt`,
@@ -410,8 +414,8 @@ unitman-runner`, иначе — фоновый `unitman-runner start/stop` в к
 Откат:
 
 ```sh
-/opt/unitman/unitman-runner.sh update --rollback
-/opt/unitman/unitman-runner update --rollback
+./unitman-runner.sh update --rollback
+./unitman-runner update --rollback
 ```
 
 После установки задайте в админке публичный адрес раннера (`publicAddress`),
@@ -420,17 +424,17 @@ unitman-runner`, иначе — фоновый `unitman-runner start/stop` в к
 Проверка:
 
 ```sh
-/opt/unitman/unitman-runner version
+./unitman-runner version
 systemctl status unitman-runner
 curl -fsS http://127.0.0.1:8087/__unitman/health
 ```
 
-Для установки без root проверьте запуск и лог в пользовательском каталоге:
+Для установки без root проверьте запуск и лог в каталоге установки:
 
 ```sh
-~/.local/share/unitman/unitman-runner.sh start
-~/.local/share/unitman/unitman-runner.sh stop
-tail -n 30 ~/.local/share/unitman/runner.log
+./unitman-runner.sh start
+./unitman-runner.sh stop
+tail -n 30 ./runner.log
 ```
 
 ## Закрытый контур

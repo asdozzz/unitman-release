@@ -214,6 +214,39 @@ apply_public_address() {
     log "Публичный адрес $address: API :$api_port, Centrifugo :$centrifugo_port, MinIO :$minio_port, реестры :$registry_port и :$cache_registry_port"
 }
 
+# resolve_runner_home ROOT_DIR EXPLICIT — каталог установки раннера.
+# Без явного --home/UNITMAN_HOME это всегда каталог, где лежит установщик.
+resolve_runner_home() {
+    _resolve_runner_root=$1
+    _resolve_runner_explicit=${2:-}
+    if [ -n "$_resolve_runner_explicit" ]; then
+        printf '%s\n' "$_resolve_runner_explicit"
+    else
+        printf '%s\n' "$_resolve_runner_root"
+    fi
+}
+
+# install_runner_service SRC DST HOME — устанавливает systemd-юнит раннера,
+# подставляя фактический каталог установки вместо /opt/unitman из шаблона.
+install_runner_service() {
+    _install_runner_src=$1
+    _install_runner_dst=$2
+    _install_runner_home=$3
+    _install_runner_tmp="$_install_runner_dst.tmp.$$"
+    awk -v home="$_install_runner_home" '
+        {
+            out = ""
+            while ((i = index($0, "/opt/unitman")) > 0) {
+                out = out substr($0, 1, i - 1) home
+                $0 = substr($0, i + length("/opt/unitman"))
+            }
+            print out $0
+        }
+    ' "$_install_runner_src" > "$_install_runner_tmp"
+    chmod 0644 "$_install_runner_tmp"
+    mv "$_install_runner_tmp" "$_install_runner_dst"
+}
+
 # migrate_legacy_volume_to_local WORKDIR VOLUME TARGET IMAGE — копирует данные
 # старого именованного Docker-тома в локальный каталог. Непустой каталог не
 # перезаписывается; отсутствие старого тома не считается ошибкой.

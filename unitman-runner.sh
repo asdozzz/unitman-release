@@ -70,8 +70,7 @@ usage() {
   --version VERSION   версия релиза, например v1.2.4 (по умолчанию stable)
   --registry PREFIX   префикс реестра (по умолчанию ghcr.io/asdozzz)
   --offline PATH      каталог или tar.gz с манифестами релиза
-  --home DIR          каталог установки, по умолчанию /opt/unitman под root
-                      или $HOME/.local/share/unitman под обычным пользователем
+  --home DIR          каталог установки, по умолчанию каталог установщика
   --yes, -y           без подтверждений
   -h, --help          эта справка
 
@@ -92,8 +91,7 @@ usage_update() {
   --rollback           вернуть предыдущий бинарь
   --registry PREFIX    префикс реестра, например ghcr.io/owner
   --release-repo REPO  репозиторий релиза, по умолчанию <prefix>/unitman-release
-  --home DIR           каталог установки, по умолчанию /opt/unitman под root
-                       или $HOME/.local/share/unitman под обычным пользователем
+  --home DIR           каталог установки, по умолчанию каталог установщика
   --no-restart         не перезапускать раннер
   --yes, -y            без подтверждений
   -h, --help           эта справка
@@ -276,16 +274,7 @@ esac
 
 export ASSUME_YES
 
-if [ -z "$RUNTIME_HOME" ]; then
-    if [ "$IS_ROOT" = "1" ]; then
-        RUNTIME_HOME="/opt/unitman"
-    elif [ -f "$ROOT_DIR/config.json" ] || [ -d "$ROOT_DIR/.releases" ]; then
-        RUNTIME_HOME="$ROOT_DIR"
-    else
-        [ -n "${HOME:-}" ] || die "Не задан HOME: укажите --home DIR"
-        RUNTIME_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/unitman"
-    fi
-fi
+RUNTIME_HOME=$(resolve_runner_home "$ROOT_DIR" "$RUNTIME_HOME")
 RUNTIME_HOME=${RUNTIME_HOME%/}
 RELEASES_DIR="$RUNTIME_HOME/.releases"
 BACKUP_DIR="$RUNTIME_HOME/backups"
@@ -335,6 +324,16 @@ current_version() {
     else
         printf 'none\n'
     fi
+}
+
+install_runner_systemd_unit() {
+    _runner_service_src=$1
+    if [ "$IS_ROOT" = "1" ] && [ -f "$_runner_service_src" ] && [ -d /etc/systemd/system ]; then
+        install_runner_service "$_runner_service_src" /etc/systemd/system/unitman-runner.service "$RUNTIME_HOME"
+        systemctl daemon-reload
+        return 0
+    fi
+    return 1
 }
 
 copy_release_runner_files() {
@@ -438,8 +437,7 @@ run_install() {
     fi
 
     if [ "$IS_ROOT" = "1" ] && [ -f "$RUNTIME_HOME/unitman-runner.service" ] && [ -d /etc/systemd/system ]; then
-        install -m 0644 "$RUNTIME_HOME/unitman-runner.service" /etc/systemd/system/unitman-runner.service
-        systemctl daemon-reload
+        install_runner_systemd_unit "$RUNTIME_HOME/unitman-runner.service"
         systemctl enable --now unitman-runner
         systemctl restart unitman-runner
         sleep 3
@@ -447,7 +445,7 @@ run_install() {
     else
         if [ "$IS_ROOT" != "1" ]; then
             log "Установка без root: systemd-юнит не устанавливается, раннер запускается в фоне."
-            log "  Для системного сервиса в /opt/unitman запустите скрипт через sudo."
+            log "  Для системного сервиса запустите скрипт через sudo (файлы будут рядом с установщиком)."
         fi
         runner_in_home start
     fi
@@ -523,6 +521,10 @@ run_update() {
     NEW_VERSION=$("$DEST/unitman-runner" version 2>/dev/null || printf '%s' "$RESOLVED")
     OLD_VERSION=$(current_version)
 
+    # Обновляем systemd-юнит даже при совпадении версии: путь установки мог
+    # измениться после переноса каталога установщика.
+    install_runner_systemd_unit "$DEST/unitman-runner.service" || true
+
     if [ "$NEW_VERSION" = "$OLD_VERSION" ]; then
         log "Раннер уже на версии $OLD_VERSION"
         return 0
@@ -544,11 +546,6 @@ run_update() {
     mv "$BIN.tmp" "$BIN"
 
     copy_release_runner_files "$DEST"
-
-    if [ "$IS_ROOT" = "1" ] && [ -f "$DEST/unitman-runner.service" ] && [ -d /etc/systemd/system ]; then
-        install -m 0644 "$DEST/unitman-runner.service" /etc/systemd/system/unitman-runner.service
-        systemctl daemon-reload
-    fi
 
     cat > "$STATE_FILE" <<EOF
 PREVIOUS_VERSION=$OLD_VERSION
