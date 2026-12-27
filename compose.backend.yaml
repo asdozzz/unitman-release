@@ -93,7 +93,6 @@ services:
       start_period: 30s
 
   temporal-ui:
-    profiles: ["ui"]
     image: temporalio/ui:2.31.2
     restart: always
     depends_on:

@@ -153,8 +153,9 @@ cd unitman-release
 `unitman.sh install` скачает OCI-релиз, установит `unitman.sh` и
 `unitman-runner.sh` вместе с манифестами, создаст `.env` и заполнит пустые
 секреты, создаст JWT-ключи в `secrets/jwt` (если их нет), скачает образы,
-применит миграции, поднимет сервисы и скопирует `unit`/`workspace`/
-`workspace-ide` в локальный кэш-реестр раннера. Если `.env` уже есть и указана
+применит миграции, поднимет сервисы, запустит планировщики фоновых задач
+(`app:jobs start`) и скопирует `unit`/`workspace`/`workspace-ide` в локальный
+кэш-реестр раннера. Если `.env` уже есть и указана
 версия, команда `unitman.sh install vX.Y.Z` работает как `unitman.sh update`.
 
 Проверка:
@@ -173,8 +174,11 @@ curl -fsS http://127.0.0.1:8082/api/runner/list || true
 
 `stop` вызывает `docker compose stop` и не удаляет контейнеры, тома, `.env`
 или секреты. `start` поднимает уже установленный стек с существующими
-образами через `docker compose up -d --remove-orphans`: без `pull`, миграций,
-изменения `.env` и пересоздания секретов.
+образами через `docker compose up -d --remove-orphans` и заново запускает
+планировщики фоновых задач (`app:jobs start`): без `pull`, миграций,
+изменения `.env` и пересоздания секретов. Запуск `app:jobs start` нужен после
+каждого старта `web-worker`, потому что RoadRunner-сервисы планировщика живут
+только в памяти этого контейнера.
 
 ### Перенос установки сервера 1 в другой каталог
 
@@ -211,7 +215,7 @@ cd <new-install-dir>
    `unitman.sh`/`unitman-runner.sh`.
 4. `docker compose pull`, one-shot `migrate`, `up -d`.
 5. Проверяет, что `web`, `web-worker`, `web-temporal`, `front` запущены,
-   образы соответствуют версии, а API отвечает по HTTP.
+   образы соответствуют версии, а API отвечает по HTTP; запускает `app:jobs start`.
 6. Только после этого пишет `UNITMAN_VERSION=v1.2.4` в `.env`.
 
 Существующие секреты в `.env`, `secrets/jwt` и VAPID-пара при обновлении не
@@ -259,8 +263,9 @@ cd <new-install-dir>
 - Temporal — `7233`, MinIO API — `9000`, Centrifugo — `8000`;
 - `unitman-registry` — `5000`, `unitman-cache-registry` — `5001`.
 
-Temporal UI (`8088`), консоль MinIO (`9001`) и UI локальных реестров (`5002`)
-остаются на loopback (`127.0.0.1`). Bind host переопределяется переменными
+Temporal UI (`8088`) поднимается в основном стеке и вместе с консолью MinIO
+(`9001`) и UI локальных реестров (`5002`) остаётся на loopback (`127.0.0.1`).
+Bind host переопределяется переменными
 `TEMPORAL_BIND_HOST`, `TEMPORAL_UI_BIND_HOST`, `MINIO_BIND_HOST`,
 `MINIO_CONSOLE_BIND_HOST`, `CENTRIFUGO_BIND_HOST`,
 `UNITMAN_REGISTRY_BIND_HOST`, `UNITMAN_CACHE_REGISTRY_BIND_HOST`,

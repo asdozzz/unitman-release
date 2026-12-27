@@ -534,6 +534,33 @@ wait_ready() {
     return 1
 }
 
+# start_background_jobs [VERSION] — запускает планировщики фоновых задач
+# (`app:jobs start`) в web-worker. RoadRunner создаёт сервисы планировщика
+# через RPC, и они живут только в памяти процесса web-worker, поэтому команду
+# нужно выполнять после каждого up/старта контейнера, а не только при установке.
+start_background_jobs() {
+    version=${1:-}
+    i=0
+    last_output=""
+
+    while [ "$i" -lt 30 ]; do
+        if [ -n "$version" ]; then
+            if last_output=$(compose_at "$version" exec -T web-worker php bin/console app:jobs start 2>&1); then
+                return 0
+            fi
+        else
+            if last_output=$(compose exec -T web-worker php bin/console app:jobs start 2>&1); then
+                return 0
+            fi
+        fi
+        i=$((i + 1))
+        sleep 2
+    done
+
+    [ -n "$last_output" ] && log "Последний вывод app:jobs start: $last_output"
+    die "Не удалось запустить фоновые задачи (app:jobs start). Проверьте: docker compose --env-file $ENV_FILE -f $COMPOSE_FILE logs web-worker"
+}
+
 check_images() {
     expected=$1
     # .env ещё содержит старую версию: подставляем целевую через окружение.
@@ -741,6 +768,9 @@ echo $keys["publicKey"], " ", $keys["privateKey"], PHP_EOL;
     log "Поднимаю сервисы"
     compose up -d --remove-orphans
 
+    log "Запускаю фоновые задачи"
+    start_background_jobs
+
     API_PORT=$(env_get UNITMAN_API_PORT)
     : "${API_PORT:=8082}"
 
@@ -887,6 +917,7 @@ run_update() {
         if ! wait_ready "$PREV_VERSION"; then
             die "Сервисы не вышли в готовность после отката. Логи: docker compose --env-file $ENV_FILE -f $COMPOSE_FILE logs"
         fi
+        start_background_jobs "$PREV_VERSION"
 
         rm -f "$STATE_FILE"
         log "Откат завершён: $PREV_VERSION"
@@ -1026,6 +1057,7 @@ echo $keys["publicKey"], " ", $keys["privateKey"], PHP_EOL;
     if ! wait_ready "$VERSION"; then
         die "Сервисы не вышли в готовность. Откат: ./unitman.sh update --rollback"
     fi
+    start_background_jobs "$VERSION"
     check_images "$VERSION"
 
     env_set UNITMAN_VERSION "$VERSION"
@@ -1050,6 +1082,8 @@ run_start() {
     ensure_shared_network
     log "Запускаю существующий стек ($ENV_FILE)"
     compose up -d --remove-orphans
+    log "Запускаю фоновые задачи"
+    start_background_jobs
     log "Готово: сервисы запущены (без pull, миграций и изменения .env/секретов)."
 }
 

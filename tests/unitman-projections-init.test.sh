@@ -174,6 +174,28 @@ assert_projection_init_order() {
     }
 }
 
+assert_background_jobs_started_after_up() {
+    log=$1
+    up_line=$(grep -n 'up -d --remove-orphans' "$log" | tail -n1 | cut -d: -f1 || true)
+    jobs_line=$(grep -n 'exec -T web-worker php bin/console app:jobs start' "$log" | head -n1 | cut -d: -f1 || true)
+
+    [ -n "$up_line" ] || {
+        printf '%s\n' "в логе нет поднятия сервисов:" >&2
+        cat "$log" >&2
+        exit 1
+    }
+    [ -n "$jobs_line" ] || {
+        printf '%s\n' "в логе нет запуска планировщика фоновых задач (app:jobs start):" >&2
+        cat "$log" >&2
+        exit 1
+    }
+    [ "$up_line" -lt "$jobs_line" ] || {
+        printf '%s\n' "app:jobs start должен идти после up -d --remove-orphans" >&2
+        cat "$log" >&2
+        exit 1
+    }
+}
+
 # --- install ---------------------------------------------------------------
 install_bundle="$tmp/install-bundle"
 install_dir="$tmp/install-dir"
@@ -195,6 +217,15 @@ sh "$install_dir/unitman.sh" install v0.0.1 \
     --yes >/dev/null
 
 assert_projection_init_order "$install_log"
+assert_background_jobs_started_after_up "$install_log"
+
+# --- start -----------------------------------------------------------------
+start_log="$tmp/start.log"
+PATH="$fakebin:$PATH" \
+DOCKER_LOG="$start_log" \
+sh "$install_dir/unitman.sh" start >/dev/null
+
+assert_background_jobs_started_after_up "$start_log"
 
 # --- update ----------------------------------------------------------------
 update_dir="$tmp/update-dir"
@@ -232,6 +263,7 @@ RELEASE_BUNDLE="$update_bundle" \
 sh "$update_dir/unitman.sh" update v0.0.2 --backup never --yes >/dev/null
 
 assert_projection_init_order "$update_log"
+assert_background_jobs_started_after_up "$update_log"
 
 # --- install с переносом старого именованного тома --------------------------
 legacy_dir="$tmp/legacy-install-dir"
