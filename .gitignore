@@ -5,3 +5,4 @@ dist/
 backups/
 *.tar.gz
 checksums.txt
+data/

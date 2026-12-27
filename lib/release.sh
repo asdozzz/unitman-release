@@ -214,6 +214,37 @@ apply_public_address() {
     log "Публичный адрес $address: API :$api_port, Centrifugo :$centrifugo_port, MinIO :$minio_port, реестры :$registry_port и :$cache_registry_port"
 }
 
+# migrate_legacy_volume_to_local WORKDIR VOLUME TARGET IMAGE — копирует данные
+# старого именованного Docker-тома в локальный каталог. Непустой каталог не
+# перезаписывается; отсутствие старого тома не считается ошибкой.
+migrate_legacy_volume_to_local() {
+    _migrate_workdir=$1
+    _migrate_volume=$2
+    _migrate_target=$3
+    _migrate_image=$4
+
+    if [ -d "$_migrate_target" ] && [ -n "$(ls -A "$_migrate_target" 2>/dev/null || true)" ]; then
+        return 0
+    fi
+
+    if ! ( cd "$_migrate_workdir" && docker volume inspect "$_migrate_volume" >/dev/null 2>&1 ); then
+        return 0
+    fi
+
+    mkdir -p "$_migrate_target"
+
+    _migrate_cid=$(cd "$_migrate_workdir" && docker create -v "$_migrate_volume:/from" "$_migrate_image" 2>/dev/null | tail -n 1 | tr -d '\r')
+    [ -n "$_migrate_cid" ] || return 1
+
+    if ! ( cd "$_migrate_workdir" && docker cp "$_migrate_cid:/from/." "$_migrate_target" ); then
+        ( cd "$_migrate_workdir" && docker rm -f "$_migrate_cid" >/dev/null 2>&1 ) || true
+        return 1
+    fi
+
+    ( cd "$_migrate_workdir" && docker rm -f "$_migrate_cid" >/dev/null 2>&1 ) || true
+    return 0
+}
+
 # env_set KEY VALUE — атомарно заменяет или добавляет строку в $ENV_FILE.
 env_set() {
     key=$1

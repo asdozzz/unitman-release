@@ -55,14 +55,32 @@ case "${1:-}" in
     network)
         exit 0
         ;;
+    volume)
+        if [ "${LEGACY_VOLUME:-}" = "${3:-}" ]; then
+            exit 0
+        fi
+        exit 1
+        ;;
     ps)
         exit 0
         ;;
     create)
-        printf 'fake-release-container\n'
+        if [ "${2:-}" = "-v" ]; then
+            printf 'abcdef123456\n'
+        else
+            printf 'fake-release-container\n'
+        fi
         ;;
     cp)
-        cp -R "${RELEASE_BUNDLE:?}"/. "$3"
+        case "${2:-}" in
+            *:/from/.)
+                mkdir -p "$3"
+                printf 'migrated\n' > "$3/migrated.txt"
+                ;;
+            *)
+                cp -R "${RELEASE_BUNDLE:?}"/. "$3"
+                ;;
+        esac
         ;;
     pull|tag|push|rm)
         exit 0
@@ -214,5 +232,47 @@ RELEASE_BUNDLE="$update_bundle" \
 sh "$update_dir/unitman.sh" update v0.0.2 --backup never --yes >/dev/null
 
 assert_projection_init_order "$update_log"
+
+# --- install с переносом старого именованного тома --------------------------
+legacy_dir="$tmp/legacy-install-dir"
+legacy_bundle="$tmp/legacy-install-bundle"
+legacy_log="$tmp/legacy-install.log"
+make_install_dir "$legacy_dir"
+mkdir -p "$legacy_bundle"
+cp "$root/.env.example" "$legacy_bundle/.env.example"
+cat > "$legacy_bundle/release.json" <<'EOF'
+{"version":"v0.0.3","migrations":{"present":true}}
+EOF
+
+PATH="$fakebin:$PATH" \
+DOCKER_LOG="$legacy_log" \
+RELEASE_BUNDLE="$legacy_bundle" \
+LEGACY_VOLUME=unitman_pgdata \
+sh "$legacy_dir/unitman.sh" install v0.0.3 \
+    --offline "$legacy_bundle" \
+    --address example.test \
+    --registry ghcr.io/test \
+    --yes >/dev/null
+
+[ -f "$legacy_dir/data/postgres/migrated.txt" ] || {
+    printf '%s\n' "старый том не перенесён в data/postgres" >&2
+    cat "$legacy_log" >&2
+    exit 1
+}
+grep -Fq 'down --remove-orphans' "$legacy_log" || {
+    printf '%s\n' "перед миграцией не остановлены старые контейнеры" >&2
+    cat "$legacy_log" >&2
+    exit 1
+}
+grep -Fq 'create -v unitman_pgdata:/from' "$legacy_log" || {
+    printf '%s\n' "не создан временный контейнер для копирования тома" >&2
+    cat "$legacy_log" >&2
+    exit 1
+}
+grep -Fq 'rm -f abcdef123456' "$legacy_log" || {
+    printf '%s\n' "временный контейнер миграции не удалён" >&2
+    cat "$legacy_log" >&2
+    exit 1
+}
 
 printf '%s\n' "unitman projections init tests: PASS"

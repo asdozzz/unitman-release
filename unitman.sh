@@ -314,6 +314,70 @@ compose_at() {
         -f "$ROOT_DIR/$COMPOSE_FILE" "$@"
 }
 
+# migrate_backend_volumes_to_local IMAGE — переносит данные старых именованных
+# Docker-томов в ./data. Непустые локальные каталоги не перезаписываются.
+BACKEND_VOLUMES_MIGRATED=0
+migrate_backend_volumes_to_local() {
+    _migrate_backend_image=$1
+    mkdir -p "$ROOT_DIR/data"
+
+    _migrate_needed=0
+    for _migrate_spec in \
+        "unitman_pgdata:data/postgres" \
+        "unitman_temporal-pgdata:data/temporal-postgres" \
+        "unitman_redisdata:data/redis" \
+        "unitman_beanstalkdata:data/beanstalkd" \
+        "unitman_miniodata:data/minio" \
+        "unitman_registrydata:data/registry" \
+        "unitman_cacheregistrydata:data/registry-cache"
+    do
+        _migrate_volume=${_migrate_spec%%:*}
+        _migrate_rel=${_migrate_spec#*:}
+        _migrate_target="$ROOT_DIR/$_migrate_rel"
+        if [ ! -d "$_migrate_target" ] || [ -z "$(ls -A "$_migrate_target" 2>/dev/null || true)" ]; then
+            if docker volume inspect "$_migrate_volume" >/dev/null 2>&1; then
+                _migrate_needed=1
+                break
+            fi
+        fi
+    done
+
+    if [ "$_migrate_needed" = "1" ]; then
+        # Копировать данные работающих PostgreSQL/Redis/MinIO нельзя: сначала
+        # останавливаем и удаляем старые контейнеры, затем переносим
+        # согласованные файлы. Именованные тома при down без -v сохраняются.
+        log "Останавливаю старые контейнеры перед переносом томов данных"
+        compose down --remove-orphans >/dev/null 2>&1 || true
+        BACKEND_VOLUMES_MIGRATED=1
+    fi
+
+    for _migrate_spec in \
+        "unitman_pgdata:data/postgres" \
+        "unitman_temporal-pgdata:data/temporal-postgres" \
+        "unitman_redisdata:data/redis" \
+        "unitman_beanstalkdata:data/beanstalkd" \
+        "unitman_miniodata:data/minio" \
+        "unitman_registrydata:data/registry" \
+        "unitman_cacheregistrydata:data/registry-cache"
+    do
+        _migrate_volume=${_migrate_spec%%:*}
+        _migrate_rel=${_migrate_spec#*:}
+        _migrate_target="$ROOT_DIR/$_migrate_rel"
+
+        if [ -d "$_migrate_target" ] && [ -n "$(ls -A "$_migrate_target" 2>/dev/null || true)" ]; then
+            continue
+        fi
+        if ! docker volume inspect "$_migrate_volume" >/dev/null 2>&1; then
+            continue
+        fi
+
+        log "Переношу данные Docker-тома $_migrate_volume -> $_migrate_rel"
+        if ! migrate_legacy_volume_to_local "$ROOT_DIR" "$_migrate_volume" "$_migrate_target" "$_migrate_backend_image"; then
+            die "Не удалось перенести Docker-том $_migrate_volume в $_migrate_rel"
+        fi
+    done
+}
+
 kv_get() {
     file=$1
     key=$2
@@ -656,6 +720,9 @@ echo $keys["publicKey"], " ", $keys["privateKey"], PHP_EOL;
         log "VAPID-ключи записаны в $ENV_FILE (значения не печатаются)."
     fi
 
+    log "Переношу старые тома данных в локальные каталоги, если они есть"
+    migrate_backend_volumes_to_local "${PREFIX}/unitman-backend:${RESOLVED}"
+
     log "Готовлю базы данных"
     compose up -d --wait postgres temporal-postgres
     sync_postgres_password postgres "$(env_get DB_USER)" "$(env_get DB_NAME)" "$(env_get DB_PASS)"
@@ -663,7 +730,7 @@ echo $keys["publicKey"], " ", $keys["privateKey"], PHP_EOL;
 
     log "Применяю миграции"
     if ! compose run --rm migrate; then
-        die "Миграции не применились. Если ошибка «password authentication failed»: том БД остался от прошлой установки с другим паролем. Для чистой установки удалите тома (данные будут потеряны): docker compose --env-file $ENV_FILE -f $COMPOSE_FILE down -v. Либо восстановите прежние DB_PASS/TEMPORAL_DB_PASSWORD в $ENV_FILE."
+        die "Миграции не применились. Если ошибка «password authentication failed»: каталог БД остался от прошлой установки с другим паролем. Для чистой установки остановите стек и удалите ./data (данные будут потеряны): docker compose --env-file $ENV_FILE -f $COMPOSE_FILE down && rm -rf ./data. Либо восстановите прежние DB_PASS/TEMPORAL_DB_PASSWORD в $ENV_FILE."
     fi
 
     log "Инициализирую таблицы проекций"
@@ -929,6 +996,15 @@ echo $keys["publicKey"], " ", $keys["privateKey"], PHP_EOL;
         vapid_keys_save "$vapid_public" "$vapid_private" \
             || die "Генератор VAPID вернул некорректную пару"
         log "VAPID-ключи записаны в $ENV_FILE (значения не печатаются)."
+    fi
+
+    log "Переношу старые тома данных в локальные каталоги, если они есть"
+    migrate_backend_volumes_to_local "${PREFIX}/unitman-backend:${VERSION}"
+
+    if [ "$BACKEND_VOLUMES_MIGRATED" = "1" ]; then
+        log "Поднимаю базы данных на локальных каталогах"
+        compose_at "$VERSION" up -d --wait postgres temporal-postgres \
+            || die "Не удалось запустить PostgreSQL после переноса данных"
     fi
 
     # Пароли в .env могли измениться (например, после восстановления из бэкапа):
