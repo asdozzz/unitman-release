@@ -666,6 +666,11 @@ echo $keys["publicKey"], " ", $keys["privateKey"], PHP_EOL;
         die "Миграции не применились. Если ошибка «password authentication failed»: том БД остался от прошлой установки с другим паролем. Для чистой установки удалите тома (данные будут потеряны): docker compose --env-file $ENV_FILE -f $COMPOSE_FILE down -v. Либо восстановите прежние DB_PASS/TEMPORAL_DB_PASSWORD в $ENV_FILE."
     fi
 
+    log "Инициализирую таблицы проекций"
+    if ! compose run --rm --no-deps web php bin/console app:projections:init --no-interaction; then
+        die "Не удалось инициализировать таблицы проекций"
+    fi
+
     log "Поднимаю сервисы"
     compose up -d --remove-orphans
 
@@ -933,6 +938,11 @@ echo $keys["publicKey"], " ", $keys["privateKey"], PHP_EOL;
 
     log "Применяю миграции"
     compose_at "$VERSION" run --rm migrate
+
+    log "Инициализирую таблицы проекций"
+    if ! compose_at "$VERSION" run --rm --no-deps web php bin/console app:projections:init --no-interaction; then
+        die "Не удалось инициализировать таблицы проекций. Откат: ./unitman.sh update --rollback"
+    fi
 
     log "Пересоздаю сервисы"
     compose_at "$VERSION" up -d --remove-orphans
