@@ -93,7 +93,9 @@ services:
       start_period: 30s
 
   temporal-ui:
-    image: temporalio/ui:2.31.2
+    # 2.58.x: старый 2.31.2 отдаёт CSP c 'strict-dynamic' + hash, и Chrome 159
+    # блокирует динамические import() модулей — страница остаётся пустой.
+    image: temporalio/ui:2.58.1
     restart: always
     depends_on:
       temporal:

@@ -16,8 +16,8 @@ block=$(awk '
 ' "$compose")
 
 [ -n "$block" ] || fail "в compose.backend.yaml нет сервиса temporal-ui"
-printf '%s\n' "$block" | grep -Fq 'image: temporalio/ui:' \
-    || fail "temporal-ui должен использовать образ temporalio/ui"
+printf '%s\n' "$block" | grep -Fq 'image: temporalio/ui:2.58.1' \
+    || fail "temporal-ui должен использовать образ temporalio/ui:2.58.1 (CSP совместим с Chrome 159)"
 
 if printf '%s\n' "$block" | grep -Eq '^[[:space:]]+profiles:'; then
     fail "temporal-ui не должен быть скрыт за profiles: контейнер обязан запускаться штатным compose up"

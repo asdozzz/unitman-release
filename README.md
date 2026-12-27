@@ -102,6 +102,14 @@ chmod +x unitman.sh
 `UNITMAN_PUBLIC_ADDRESS` из окружения/`.env`. Сейчас используются `http`/`ws`
 с разными портами; `https`/`wss` через reverse proxy пока не входит в схему.
 
+Для однохостовой установки с `--address localhost` (или `127.0.0.1`) браузерные
+URL остаются на `localhost`, но адреса реестров для юнитов/workspace
+подставляются как `unitman-registry:5000` и `unitman-cache-registry:5000`:
+внутри контейнера `localhost` указывает на сам контейнер, а не на хост. Эти
+имена резолвятся в общей сети `unitman_default`, и на внутреннем порту `5000`
+(не на опубликованных `5000`/`5001`). Для внешнего раннера (`--address` — IP или
+домен) адреса реестров остаются равны `UNITMAN_PUBLIC_ADDRESS`.
+
 Скрипты идемпотентно создают docker-сеть `unitman_default` и подключают её в
 compose как внешнюю (`external: true`), поэтому установка не конфликтует с уже
 существующей сетью с таким именем.
@@ -302,7 +310,8 @@ docker compose --env-file .env -f compose.backend.yaml logs centrifugo | tail
 `unitman-registry` (`registry:2.8.3` + `config/registry.yml`) — pull-through
 кеш Docker Hub для раннера. Слушает `0.0.0.0:${UNITMAN_REGISTRY_PUBLIC_PORT:-5000}`,
 адрес для раннера — `UNITMAN_REGISTRY_PUBLIC_ADDRESS`, который автоматически
-равен `UNITMAN_PUBLIC_ADDRESS`.
+равен `UNITMAN_PUBLIC_ADDRESS` (кроме loopback-адреса — см. выше, тогда это
+`unitman-registry:5000` для контейнеров на `unitman_default`).
 
 У реестра нет аутентификации, а `storage.delete.enabled: true` разрешает
 удаление манифестов. Не открывайте порт `5000` в интернет без доверенной
@@ -323,7 +332,10 @@ docker compose --env-file .env -f compose.backend.yaml logs centrifugo | tail
 Кэш-реестр всегда находится рядом с backend. Он слушает
 `0.0.0.0:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}`, а его адрес для раннера
 (`UNITMAN_CACHE_REGISTRY_PUBLIC_ADDRESS`) автоматически равен
-`UNITMAN_PUBLIC_ADDRESS`; отдельного адреса задавать не нужно. Раннер получает
+`UNITMAN_PUBLIC_ADDRESS`; отдельного адреса задавать не нужно. Для
+loopback-установки (`--address localhost`/`127.0.0.1`) адрес автоматически
+становится `unitman-cache-registry:5000` — иначе BuildKit внутри контейнера
+юнита пытался бы пушить кэш в собственный `localhost`. Раннер получает
 `cacheRegistryHost` и `ports.cacheRegistry` при регистрации. Аутентификации
 нет: не открывайте порт `5001` в интернет.
 

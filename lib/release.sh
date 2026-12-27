@@ -204,14 +204,40 @@ apply_public_address() {
     cache_registry_port=$(env_get UNITMAN_CACHE_REGISTRY_PUBLIC_PORT)
     : "${cache_registry_port:=5001}"
 
+    # Для loopback-адреса (установка сервера и раннера на одном хосте)
+    # контейнеры юнитов и workspace не могут использовать localhost: внутри
+    # контейнера он указывает на него самого. Они подключены к сети
+    # unitman_default, где реестры доступны по именам compose-сервисов на
+    # внутреннем порту 5000 (опубликованные порты наружу не подходят).
+    # Для внешнего раннера публичный адрес не loopback, и подставляется он сам.
+    registry_address=$address
+    cache_registry_address=$address
+    case "$address" in
+        localhost|127.0.0.1)
+            registry_address=unitman-registry:5000
+            cache_registry_address=unitman-cache-registry:5000
+            ;;
+    esac
+
     env_set UNITMAN_PUBLIC_ADDRESS "$address"
     env_set VITE_API_HOST "http://${address}:${api_port}/api"
     env_set VITE_CENTRIFUGE_HOST "ws://${address}:${centrifugo_port}/connection/websocket"
     env_set MINIO_PUBLIC_ENDPOINT "http://${address}:${minio_port}"
-    env_set UNITMAN_REGISTRY_PUBLIC_ADDRESS "$address"
-    env_set UNITMAN_CACHE_REGISTRY_PUBLIC_ADDRESS "$address"
+    env_set UNITMAN_REGISTRY_PUBLIC_ADDRESS "$registry_address"
+    env_set UNITMAN_CACHE_REGISTRY_PUBLIC_ADDRESS "$cache_registry_address"
 
-    log "Публичный адрес $address: API :$api_port, Centrifugo :$centrifugo_port, MinIO :$minio_port, реестры :$registry_port и :$cache_registry_port"
+    registry_log=$registry_address
+    case "$registry_log" in
+        *:*) ;;
+        *) registry_log="${registry_log}:${registry_port}" ;;
+    esac
+    cache_registry_log=$cache_registry_address
+    case "$cache_registry_log" in
+        *:*) ;;
+        *) cache_registry_log="${cache_registry_log}:${cache_registry_port}" ;;
+    esac
+
+    log "Публичный адрес $address: API :$api_port, Centrifugo :$centrifugo_port, MinIO :$minio_port, реестры ${registry_log} и ${cache_registry_log}"
 }
 
 # resolve_runner_home ROOT_DIR EXPLICIT — каталог установки раннера.
