@@ -8,8 +8,8 @@
 # never written to disk or logged.
 set -eu
 
-: "${UNITMAN_CENTRIFUGO_SECRET:?CENTRIFUGO_SECRET is required (run install.sh or set it in .env)}"
-: "${UNITMAN_CENTRIFUGO_API_KEY:?CENTRIFUGO_API_KEY is required (run install.sh or set it in .env)}"
+: "${UNITMAN_CENTRIFUGO_SECRET:?CENTRIFUGO_SECRET is required (run ./unitman.sh install or set it in .env)}"
+: "${UNITMAN_CENTRIFUGO_API_KEY:?CENTRIFUGO_API_KEY is required (run ./unitman.sh install or set it in .env)}"
 
 export CENTRIFUGO_TOKEN_HMAC_SECRET_KEY="$UNITMAN_CENTRIFUGO_SECRET"
 export CENTRIFUGO_API_KEY="$UNITMAN_CENTRIFUGO_API_KEY"

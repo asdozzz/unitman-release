@@ -3,7 +3,7 @@
 # unitman-registry).
 #
 # READ-ONLY по умолчанию. Любая мутация выполняется только с --apply.
-# Автоматических вызовов нет: ни install.sh, ни upgrade.sh этот скрипт не
+# Автоматических вызовов нет: ни unitman.sh, ни unitman-runner.sh этот скрипт не
 # запускают. Это аварийное средство оператора на случай переполнения диска, а
 # также единственный способ освободить место после удаления тегов через UI
 # (unitman-registry-ui): DELETE через registry v2 лишь снимает ссылки.
@@ -151,7 +151,7 @@ need docker
 need curl
 
 [ -f "$COMPOSE_FILE" ] || die "нет compose-файла: $COMPOSE_FILE"
-[ -f "$ENV_FILE" ] || die "нет env-файла: $ENV_FILE (сначала install.sh)"
+[ -f "$ENV_FILE" ] || die "нет env-файла: $ENV_FILE (сначала ./unitman.sh install)"
 
 compose() {
     docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"

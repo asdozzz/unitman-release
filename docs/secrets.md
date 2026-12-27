@@ -1,8 +1,8 @@
 # Secrets: generation, rotation and blast radius
 
 This document describes every secret the released stack needs. It contains no
-secret values. `.env` is created by [`install.sh`](../install.sh) from
-[`.env.example`](../.env.example); `install.sh` fills empty values idempotently
+secret values. `.env` is created by [`unitman.sh`](../unitman.sh) from
+[`.env.example`](../.env.example); `unitman.sh install` fills empty values idempotently
 and never overwrites existing ones, without printing any value.
 
 General rules:
@@ -21,7 +21,7 @@ General rules:
   editor links (`HmacRedaktorLinkSigner`).
 - **Consumers:** PHP backend only. The Go edge service no longer derives the
   runner key from it (see `RUNNER_SECRET_MASTER_KEY`).
-- **Generate:** `openssl rand -hex 32` (also done by `install.sh`).
+- **Generate:** `openssl rand -hex 32` (also done by `unitman.sh install`).
 - **Rotate:** replace the value, restart the PHP workers/containers.
 - **Blast radius:** invalidates CSRF/remember-me style signed state, signed
   editor links, and Symfony secret-vault access. Does **not** invalidate JWT
@@ -34,7 +34,7 @@ General rules:
 - **Purpose:** HMAC-SHA256 key that signs stateless Mediateka direct-upload
   tokens. Previously reused `APP_SECRET`; now dedicated.
 - **Consumers:** `App\Mediateka\Business\Utils\UploadTokenCodec` (PHP backend).
-- **Generate:** `openssl rand -hex 32` (also done by `install.sh`).
+- **Generate:** `openssl rand -hex 32` (also done by `unitman.sh install`).
 - **Rotation is fail-closed:** an empty value makes container/DI construction
   throw; there is no silent APP_SECRET fallback.
 - **Rotate:** replace the value, restart the backend.
@@ -50,7 +50,7 @@ General rules:
   OAuth redirects).
 - **Consumers:** `HmacOAuthStateCodec` (PHP backend). TTL is `OAUTH_STATE_TTL`
   (default 600 s).
-- **Generate:** `openssl rand -hex 32` (also done by `install.sh`).
+- **Generate:** `openssl rand -hex 32` (also done by `unitman.sh install`).
 - **Rotate:** replace the value, restart the backend.
 - **Blast radius:** in-flight OAuth logins (state issued with the old key) fail
   and must be restarted. No existing sessions are affected.
@@ -59,9 +59,9 @@ General rules:
 ## JWT_PASSPHRASE
 
 - **Purpose:** passphrase that encrypts the Lexik JWT private key at rest.
-- **Consumers:** `lexik/jwt-authentication-bundle` and `install.sh`, which uses
+- **Consumers:** `lexik/jwt-authentication-bundle` and `unitman.sh install`, which uses
   it to create `secrets/jwt/private.pem`.
-- **Generate:** `openssl rand -hex 32` (also done by `install.sh`).
+- **Generate:** `openssl rand -hex 32` (also done by `unitman.sh install`).
 - **Rotate:** rotating the passphrase alone requires re-encrypting the existing
   private key; regenerating the key pair is simpler:
   `openssl genpkey …` + `openssl pkey …`, then restart.
@@ -80,7 +80,7 @@ General rules:
 - **Consumers:** PHP `RunnerSecretGenerator` (registration, callbacks) and the
   Go edge `progress` gateway (signature verification). The same value must be
   present in both environments.
-- **Generate:** `openssl rand -hex 32` (also done by `install.sh`).
+- **Generate:** `openssl rand -hex 32` (also done by `unitman.sh install`).
 - **Fail-closed:** the Go edge service refuses to start without an explicit
   key. The APP_SECRET fallback is disabled unless
   `EDGE_ALLOW_RUNNER_SECRET_FROM_APP_SECRET=true` **and** `APP_ENV` is one of
@@ -101,7 +101,7 @@ General rules:
   the `Secrets` module (`KeyPurpose::OPENCODE_CREDENTIALS` →
   `EncryptionKeyProvider`), not via direct env access.
 - **Health:** included in `app:secrets:health` required names.
-- **Generate:** `openssl rand -base64 32` (also done by `install.sh`).
+- **Generate:** `openssl rand -base64 32` (also done by `unitman.sh install`).
 - **Rotate:** there is no online re-encryption; generate a new key, update
   `.env`, restart backend, then users re-enter their API keys.
 - **Blast radius:** previously stored encrypted credentials become
@@ -114,7 +114,7 @@ General rules:
 - **Purpose:** AES-256-GCM master key encrypting personal GitLab/GitHub tokens.
   Must be base64 of 32 raw bytes.
 - **Consumers:** Account personal-token encryption adapter (PHP backend).
-- **Generate:** `openssl rand -base64 32` (also done by `install.sh`).
+- **Generate:** `openssl rand -base64 32` (also done by `unitman.sh install`).
 - **Rotate:** replace the key, restart backend, then users re-add their tokens.
 - **Blast radius:** all stored personal tokens become undecryptable; nothing
   else is affected.
@@ -134,7 +134,7 @@ General rules:
   `EncryptionKeyProvider`), never via direct env access.
 - **Health:** included in `app:secrets:health` required names, so the command
   fails with `MISSING`/`INVALID` while the key is absent or malformed.
-- **Generate:** `openssl rand -base64 32` (also done by `install.sh`).
+- **Generate:** `openssl rand -base64 32` (also done by `unitman.sh install`).
 - **Format:** the ciphertext is `base64(nonce[12] || tag[16] || ciphertext)`.
   The AAD is fixed at `system_mail_settings:1:password`; changing it or the
   singleton row id makes stored passwords undecryptable.
@@ -151,7 +151,7 @@ General rules:
 - **Purpose:** server-to-server HTTP API key used by the backend/edge to publish
   progress messages to Centrifugo.
 - **Consumers:** PHP backend, Go edge `progress`, and the Centrifugo container.
-- **Generate:** `openssl rand -hex 32` (also done by `install.sh`).
+- **Generate:** `openssl rand -hex 32` (also done by `unitman.sh install`).
 - **Rotate:** update the key in both `.env` and the Centrifugo config, then
   restart Centrifugo and the backend/edge services.
 - **Blast radius:** publishing fails until every consumer uses the new key;
@@ -164,7 +164,7 @@ General rules:
 - **Purpose:** secret used to sign JWT connection tokens for browser clients.
 - **Consumers:** PHP backend (token minting) and the Centrifugo container
   (verification).
-- **Generate:** `openssl rand -hex 32` (also done by `install.sh`).
+- **Generate:** `openssl rand -hex 32` (also done by `unitman.sh install`).
 - **Rotate:** update the value in both `.env` and the Centrifugo config, then
   restart Centrifugo and the backend.
 - **Blast radius:** existing WebSocket client tokens become invalid; clients
@@ -180,15 +180,15 @@ General rules:
   URL and is embedded in the signed VAPID JWT.
 - **Consumers:** `Minishlink\WebPush\WebPush` in the PHP backend reads both keys
   and the subject. `NotificationController` exposes only the public key.
-- **Generate:** automatically by `install.sh` on fresh installs and by
-  `upgrade.sh` for installations created before VAPID support. Generation runs
+- **Generate:** automatically by `unitman.sh install` on fresh installs and by
+  `unitman.sh update` for installations created before VAPID support. Generation runs
   once, only while either key is empty, using
   `Minishlink\WebPush\VAPID::createVapidKeys()` inside the backend image.
   Development alternative: `make vapid-keys` in `unitman/`.
 - **Format:** base64url. The public key is 87 characters (65 bytes), the private
-  key is 43 characters (32 bytes). `install.sh`/`upgrade.sh` validate both
+  key is 43 characters (32 bytes). `unitman.sh install`/`unitman.sh update` validate both
   lengths and the base64url alphabet before writing `.env`.
-- **Rotation:** clear both keys in `.env` and re-run `install.sh`/`upgrade.sh`,
+- **Rotation:** clear both keys in `.env` and re-run `unitman.sh install`/`unitman.sh update`,
   or write a new pair manually, then restart `web`, `web-worker`, and
   `web-temporal`. Re-running generation while only one key is present replaces
   both values, so a mismatched pair cannot be persisted.

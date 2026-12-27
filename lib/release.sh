@@ -267,7 +267,7 @@ json_get() {
     [ -f "$file" ] || return 1
 
     if command -v jq >/dev/null 2>&1; then
-        jq -r ".$path // empty" "$file"
+        jq -r ".$path | if . == null then empty else . end" "$file"
         return 0
     fi
 

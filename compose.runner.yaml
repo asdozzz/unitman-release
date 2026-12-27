@@ -17,7 +17,7 @@ services:
 
 networks:
   # Сеть, в которую runner подключает контейнеры юнитов. Создаётся
-  # install-runner.sh/upgrade-runner.sh; external: true позволяет использовать
+  # unitman-runner.sh install/update/start; external: true позволяет использовать
   # существующую сеть без compose-меток.
   default:
     name: unitman_default

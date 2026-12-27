@@ -1,12 +1,12 @@
 # Сервер 1: бэкенд и фронт.
 # Версия и префикс реестра берутся из .env, поэтому обновление — это установка
-# UNITMAN_VERSION и `./upgrade.sh`:
+# UNITMAN_VERSION и `./unitman.sh update`.
 #   UNITMAN_VERSION=vX.Y.Z
 #   UNITMAN_IMAGE_PREFIX=ghcr.io/<owner>
 # Имена образов: <prefix>/unitman-backend, <prefix>/unitman-front.
 name: unitman
 
-# Ревизия схемы compose. upgrade.sh сравнивает маркеры версий: если ревизия не
+# Ревизия схемы compose. unitman.sh update сравнивает маркеры версий: если ревизия не
 # изменилась, новые манифесты не нужны, но они всё равно скачиваются для
 # детерминированности.
 x-unitman-compose-revision: 3
@@ -24,7 +24,7 @@ x-backend: &backend
     # Собирается compose-интерполяцией из .env, а не из env_file.
     DATABASE_URL: postgresql://${DB_USER}:${DB_PASS}@postgres:5432/${DB_NAME}?serverVersion=16&charset=utf8
   volumes:
-    # JWT-ключи генерирует install.sh, в образ они не попадают.
+    # JWT-ключи генерирует unitman.sh install, в образ они не попадают.
     - ./secrets/jwt:/home/containeruser/www/config/jwt:ro
   depends_on:
     postgres:
@@ -283,7 +283,7 @@ services:
       retries: 5
       start_period: 10s
 
-  # One-shot миграции: запускается install.sh и upgrade.
+  # One-shot миграции: запускается unitman.sh install/update.
   migrate:
     <<: *backend
     restart: "no"
@@ -360,7 +360,7 @@ volumes:
 
 networks:
   default:
-    # Сеть создают install.sh/upgrade.sh (идемпотентно). external: true
+    # Сеть создают unitman.sh install/update/start (идемпотентно). external: true
     # позволяет использовать уже существующую сеть без compose-меток.
     name: unitman_default
     external: true

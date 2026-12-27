@@ -22,7 +22,7 @@ on:
           - rc
           - none
       migrations:
-        description: "Есть ли миграции БД (влияет на бэкап в upgrade.sh)"
+        description: "Есть ли миграции БД (влияет на бэкап при unitman.sh update)"
         required: true
         default: true
         type: boolean
@@ -221,7 +221,7 @@ jobs:
 
           mkdir -p dist
           cp compose.backend.yaml compose.runner.yaml .env.example \
-             install.sh upgrade.sh install-runner.sh upgrade-runner.sh \
+             unitman.sh unitman-runner.sh \
              unitman-runner.service dist/
           # scripts/ содержит операторские утилиты (registry-gc.sh); без них
           # релиз нечем обслуживать, даже если они никогда не вызываются
@@ -251,11 +251,11 @@ jobs:
           }
           JSON
 
-          chmod +x dist/install.sh dist/upgrade.sh dist/install-runner.sh dist/upgrade-runner.sh dist/lib/release.sh
+          chmod +x dist/unitman.sh dist/unitman-runner.sh dist/lib/release.sh
           (
             cd dist
             sha256sum compose.backend.yaml compose.runner.yaml .env.example \
-              install.sh upgrade.sh install-runner.sh upgrade-runner.sh \
+              unitman.sh unitman-runner.sh \
               unitman-runner.service lib/release.sh config/* runner/* scripts/* \
               unitman-runner release.json > checksums.txt
           )
@@ -281,8 +281,8 @@ jobs:
           CHANNEL="${{ inputs.channel }}"
           IMAGE="${REGISTRY}/${{ github.repository_owner }}/unitman-release"
 
-          # CMD нужен, иначе docker create (его используют upgrade.sh и
-          # unitman-runner update) падает с "no command specified".
+          # CMD нужен, иначе docker create (его используют unitman.sh update и
+          # unitman-runner.sh update) падает с "no command specified".
           printf 'FROM scratch\nCOPY . /release/\nCMD ["true"]\n' > dist/Dockerfile
           docker build -t "${IMAGE}:${VERSION}" dist
 
@@ -311,10 +311,8 @@ jobs:
             dist/compose.backend.yaml
             dist/compose.runner.yaml
             dist/.env.example
-            dist/install.sh
-            dist/upgrade.sh
-            dist/install-runner.sh
-            dist/upgrade-runner.sh
+            dist/unitman.sh
+            dist/unitman-runner.sh
             dist/unitman-runner.service
             dist/lib/release.sh
             dist/release.json

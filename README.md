@@ -1,15 +1,17 @@
 # Unitman release
 
 Публичный репозиторий релизов: workflow сборки, шаблоны compose, скрипты
-установки и клиентская документация. Исходников приложения здесь нет —
+жизненного цикла и клиентская документация. Исходников приложения здесь нет —
 репозитории с исходниками остаются приватными.
 
 Все контейнерные образы публикуются в публичный GHCR `ghcr.io/<owner>`:
 установка и обновление не требуют `docker login` и GHCR-токенов. Манифесты,
 скрипты и бинарь раннера публикуются как OCI-образ
 `ghcr.io/<owner>/unitman-release:<версия>`. Клиент указывает версию (по
-умолчанию `stable`), остальное делают `install.sh`, `upgrade.sh` и
-`upgrade-runner.sh`.
+умолчанию `stable`), остальное делают два скрипта:
+
+- `unitman.sh` — сервер 1 (backend + front): `install`, `update`, `start`, `stop`;
+- `unitman-runner.sh` — сервер 2 (раннер): `install`, `update`, `start`, `stop`.
 
 ## Как выпустить релиз
 
@@ -46,10 +48,29 @@
 
 ```
 compose.backend.yaml   compose.runner.yaml   .env.example
-install.sh  upgrade.sh  install-runner.sh  upgrade-runner.sh
+unitman.sh  unitman-runner.sh
 unitman-runner.service  lib/release.sh
-config/  runner/  release.json  checksums.txt  unitman-runner
+config/  runner/  scripts/  release.json  checksums.txt  unitman-runner
 ```
+
+## Сохранение состояния
+
+Скрипты жизненного цикла не перегенерируют существующие данные:
+
+- `unitman.sh install`/`unitman.sh update` заполняют только пустые секреты в
+  `.env`; уже заданные значения не перезаписываются. `secrets/jwt` создаётся
+  только если отсутствует `private.pem`; существующие JWT-ключи сохраняются.
+  VAPID-пара генерируется один раз, только пока оба ключа пусты.
+- `unitman-runner.sh install`/`unitman-runner.sh update`/`start`/`stop` никогда
+  не вызывают повторный `init`, если `config.json` уже есть: `runnerId`,
+  секрет регистрации и остальные поля сохраняются. `init` выполняется только
+  при первичной установке без `config.json`.
+- `unitman.sh stop` — это `docker compose stop`: контейнеры, тома, `.env` и
+  секреты остаются на месте. `unitman.sh start` поднимает существующий стек
+  (`docker compose up -d --remove-orphans`) без pull, миграций, пересчёта
+  адресов и перезаписи секретов.
+- `unitman-runner.sh start`/`stop` управляют только systemd-юнитом или
+  фоновым процессом раннера и nginx-прокси; `config.json` не изменяется.
 
 ## Сервер 1: установка
 
@@ -57,12 +78,12 @@ config/  runner/  release.json  checksums.txt  unitman-runner
 (раннер всегда находится на другом хосте).
 
 Установка без GHCR-логина: по умолчанию берётся `stable` из `ghcr.io/asdozzz`.
-Достаточно одного файла `install.sh`:
+Достаточно одного файла `unitman.sh`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/asdozzz/unitman-release/main/install.sh -o install.sh
-chmod +x install.sh
-./install.sh --address 203.0.113.10
+curl -fsSL https://raw.githubusercontent.com/asdozzz/unitman-release/main/unitman.sh -o unitman.sh
+chmod +x unitman.sh
+./unitman.sh install --address 203.0.113.10
 ```
 
 Вместо `203.0.113.10` можно указать домен, например `unitman.example.com`.
@@ -85,17 +106,17 @@ chmod +x install.sh
 compose как внешнюю (`external: true`), поэтому установка не конфликтует с уже
 существующей сетью с таким именем.
 
-Перед установкой и обновлением `install.sh`/`upgrade.sh` проверяют занятость
-всех host-портов backend (`UNITMAN_FRONT_PORT`, `UNITMAN_API_PORT`,
-`UNITMAN_CENTRIFUGO_PORT`, `MINIO_PORT`, `MINIO_CONSOLE_PORT`,
-`UNITMAN_TEMPORAL_PUBLIC_PORT`, `TEMPORAL_UI_PORT`,
+Перед установкой и обновлением `unitman.sh install`/`unitman.sh update`
+проверяют занятость всех host-портов backend (`UNITMAN_FRONT_PORT`,
+`UNITMAN_API_PORT`, `UNITMAN_CENTRIFUGO_PORT`, `MINIO_PORT`,
+`MINIO_CONSOLE_PORT`, `UNITMAN_TEMPORAL_PUBLIC_PORT`, `TEMPORAL_UI_PORT`,
 `UNITMAN_REGISTRY_PUBLIC_PORT`, `UNITMAN_CACHE_REGISTRY_PUBLIC_PORT`,
 `UNITMAN_REGISTRY_UI_PUBLIC_PORT`). Если порт занят, скрипт перечислит
 переменные для `.env` и остановится до запуска контейнеров; после правки
 `.env` достаточно повторить тот же запуск. На время первичной установки
-создаётся маркер `.install-in-progress`: повторный `install.sh` продолжит
-начатую установку, а не перейдёт в режим обновления. После успеха маркер
-удаляется. Если установка выполняется поверх существующих томов данных,
+создаётся маркер `.install-in-progress`: повторный `unitman.sh install`
+продолжит начатую установку, а не перейдёт в режим обновления. После успеха
+маркер удаляется. Если установка выполняется поверх существующих томов данных,
 пароли ролей PostgreSQL и Temporal синхронизируются с текущим `.env`, а данные
 сохраняются. Для полностью чистой базы удалите тома проекта
 (`docker compose --env-file .env -f compose.backend.yaml down -v`) — это
@@ -104,8 +125,8 @@ compose как внешнюю (`external: true`), поэтому установ�
 Конкретная версия, другой адрес или реестр:
 
 ```sh
-./install.sh v1.2.4 --address unitman.example.com
-./install.sh v1.2.4 --address unitman.example.com --registry ghcr.io/<owner>
+./unitman.sh install v1.2.4 --address unitman.example.com
+./unitman.sh install v1.2.4 --address unitman.example.com --registry ghcr.io/<owner>
 ```
 
 Либо через git:
@@ -113,18 +134,21 @@ compose как внешнюю (`external: true`), поэтому установ�
 ```sh
 git clone https://github.com/asdozzz/unitman-release.git
 cd unitman-release
-./install.sh
+./unitman.sh install
 ```
 
-`install.sh` при отсутствии `lib/release.sh` сам скачает его из публичного
+`unitman.sh` при отсутствии `lib/release.sh` сам скачает его из публичного
 репозитория, затем скачает публичный OCI-релиз. Образы `unitman-backend` и
 `unitman-front` тоже публичные, поэтому `docker login ghcr.io` и токены не
 нужны. `GHCR_USER`/`GHCR_TOKEN` (в окружении или `.env`) остаются опциональными
 для приватного зеркала или собственного реестра.
 
-`install.sh` скачает OCI-релиз, сгенерирует `.env` и секреты, создаст
-JWT-ключи в `secrets/jwt`, скачает образы, применит миграции, поднимет сервисы
-и скопирует `unit`/`workspace`/`workspace-ide` в локальный реестр раннера.
+`unitman.sh install` скачает OCI-релиз, установит `unitman.sh` и
+`unitman-runner.sh` вместе с манифестами, создаст `.env` и заполнит пустые
+секреты, создаст JWT-ключи в `secrets/jwt` (если их нет), скачает образы,
+применит миграции, поднимет сервисы и скопирует `unit`/`workspace`/
+`workspace-ide` в локальный кэш-реестр раннера. Если `.env` уже есть и указана
+версия, команда `unitman.sh install vX.Y.Z` работает как `unitman.sh update`.
 
 Проверка:
 
@@ -133,12 +157,24 @@ docker compose --env-file .env -f compose.backend.yaml ps
 curl -fsS http://127.0.0.1:8082/api/runner/list || true
 ```
 
+## Сервер 1: запуск и остановка
+
+```sh
+./unitman.sh stop
+./unitman.sh start
+```
+
+`stop` вызывает `docker compose stop` и не удаляет контейнеры, тома, `.env`
+или секреты. `start` поднимает уже установленный стек с существующими
+образами через `docker compose up -d --remove-orphans`: без `pull`, миграций,
+изменения `.env` и пересоздания секретов.
+
 ## Сервер 1: обновление по версии
 
 ```sh
-./upgrade.sh v1.2.4
+./unitman.sh update v1.2.4
 # или последняя stable:
-./upgrade.sh --channel stable
+./unitman.sh update --channel stable
 ```
 
 Что делает скрипт:
@@ -147,11 +183,15 @@ curl -fsS http://127.0.0.1:8082/api/runner/list || true
 2. Делает бэкап БД (`pg_dump -Fc`) до любых изменений, если в `release.json`
    стоит `migrations.present: true`; путь — `backups/<from>-to-<to>-<ts>`.
 3. Кладёт манифесты версии в `.releases/v1.2.4`, обновляет рабочие
-   `compose.*.yaml`, `config/`, `runner/` и скрипты.
+   `compose.*.yaml`, `config/`, `runner/`, `scripts/`, `lib/` и оба скрипта
+   `unitman.sh`/`unitman-runner.sh`.
 4. `docker compose pull`, one-shot `migrate`, `up -d`.
 5. Проверяет, что `web`, `web-worker`, `web-temporal`, `front` запущены,
    образы соответствуют версии, а API отвечает по HTTP.
 6. Только после этого пишет `UNITMAN_VERSION=v1.2.4` в `.env`.
+
+Существующие секреты в `.env`, `secrets/jwt` и VAPID-пара при обновлении не
+перегенерируются.
 
 Опции: `--backup auto|always|never`, `--backup-dir DIR`, `--keep N`,
 `--registry PREFIX`, `--release-repo REPO`, `--address HOST`, `--yes`.
@@ -161,15 +201,15 @@ curl -fsS http://127.0.0.1:8082/api/runner/list || true
 ### Откат
 
 ```sh
-./upgrade.sh --rollback                  # манифесты, образы и БД
-./upgrade.sh --rollback --manifests-only # без восстановления БД
+./unitman.sh update --rollback                  # манифесты, образы и БД
+./unitman.sh update --rollback --manifests-only # без восстановления БД
 ```
 
 Откат берёт предыдущую версию и путь к бэкапу из `.releases/state.env`:
 останавливает сервисы, пишущие в БД, делает `dropdb`/`createdb`,
 `pg_restore`, возвращает манифесты и поднимает сервисы. Down-миграции не
 запускаются. Если бэкапа для перехода не было, скрипт откатывает только
-образы и манифесты.
+образы и манифесты. Секреты и JWT-ключи при откате сохраняются.
 
 После отката незавершённые задачи Temporal могли остаться от новой версии —
 проверьте их в админке.
@@ -210,7 +250,7 @@ Temporal UI (`8088`), консоль MinIO (`9001`) и UI локальных р�
 
 ### Centrifugo
 
-`install.sh` генерирует `CENTRIFUGO_API_KEY` и `CENTRIFUGO_SECRET`
+`unitman.sh install` генерирует `CENTRIFUGO_API_KEY` и `CENTRIFUGO_SECRET`
 (`openssl rand -hex 32`) один раз и не перезаписывает существующие значения.
 Секреты передаются в контейнер через окружение и не хранятся в
 `config/centrifugo.json`.
@@ -246,7 +286,7 @@ docker compose --env-file .env -f compose.backend.yaml logs centrifugo | tail
 `cache_from`/`cache_to`. Pull-through прокси выше push не принимает (`405`),
 поэтому хранилище кэша не может жить в нём.
 
-`install.sh` публикует в этот реестр (`127.0.0.1:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}`)
+`unitman.sh install` публикует в этот реестр (`127.0.0.1:${UNITMAN_CACHE_REGISTRY_PUBLIC_PORT:-5001}`)
 предсобранные образы `unitman/unit`, `unitman/workspace` и
 `unitman/workspace-ide`. Если push не удался, установка не прерывается:
 раннер берёт образы напрямую из GHCR (`config.ImagePrefix`).
@@ -278,20 +318,20 @@ ports:
 Удаление тега в UI только снимает ссылки на манифесты, диск не освобождает.
 Чистка тома ручная: `scripts/registry-gc.sh` (по умолчанию только показывает
 план, мутации — с `--apply`). Скрипт ставится вместе с релизом, но никогда не
-вызывается из `install.sh`/`upgrade.sh`: это осознанно, чтобы обновление не
-удаляло данные и не останавливало реестр без ведома оператора. Флаг
-`--registry cache|proxy|both` выбирает реестр: `cache` (по умолчанию),
+вызывается из `unitman.sh`/`unitman-runner.sh`: это осознанно, чтобы
+обновление не удаляло данные и не останавливало реестр без ведома оператора.
+Флаг `--registry cache|proxy|both` выбирает реестр: `cache` (по умолчанию),
 `proxy` (после удаления в прокси-реестре) или оба.
 
 ## Сервер 2: раннер
 
 Требования: Docker, `sysbox-runc`, доступ к API, Temporal и реестру сервера 1.
-Достаточно одного файла `install-runner.sh`:
+Достаточно одного файла `unitman-runner.sh`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/asdozzz/unitman-release/main/install-runner.sh -o install-runner.sh
-chmod +x install-runner.sh
-./install-runner.sh http://203.0.113.10:8082
+curl -fsSL https://raw.githubusercontent.com/asdozzz/unitman-release/main/unitman-runner.sh -o unitman-runner.sh
+chmod +x unitman-runner.sh
+./unitman-runner.sh install http://203.0.113.10:8082
 ```
 
 Под root раннер ставится в `/opt/unitman` как systemd-юнит. Если запустить
@@ -299,36 +339,54 @@ chmod +x install-runner.sh
 DIR`), systemd-юнит создаваться не будет, а раннер запустится в фоне. Для
 системного сервиса с автозапуском запускайте установку через `sudo`.
 
-`install-runner.sh` при отсутствии `lib/release.sh` сам скачает его из
-публичного репозитория. Конкретная версия или другой реестр:
+`unitman-runner.sh` при отсутствии `lib/release.sh` сам скачает его из
+публичного репозитория. Конкретная версия, реестр или каталог установки:
 
 ```sh
 # версия и реестр по умолчанию: stable и ghcr.io/asdozzz
-./install-runner.sh --version v1.2.4 --registry ghcr.io/<owner> http://203.0.113.10:8082
+./unitman-runner.sh install --version v1.2.4 --registry ghcr.io/<owner> http://203.0.113.10:8082
+./unitman-runner.sh install --home /srv/unitman http://203.0.113.10:8082
 ```
 
-Скрипт проверит sysbox, скачает бинарь из OCI-релиза, зарегистрирует раннер
-(`unitman-runner init`), создаст docker-сеть `unitman_default`, установит
-systemd-юнит и поднимет nginx-прокси на
-`8087`. `config.json` создаётся один раз и при обновлениях не меняется.
+Скрипт проверит sysbox, скачает бинарь из OCI-релиза, при отсутствии
+`config.json` зарегистрирует раннер (`unitman-runner init`), создаст
+docker-сеть `unitman_default`, запустит systemd-юнит (под root) или фоновый
+процесс и поднимет nginx-прокси на `8087`. `config.json` создаётся один раз:
+повторный `install` с уже существующим `config.json` не вызывает `init` и
+сохраняет `runnerId` и секрет.
+
+Запуск и остановка:
+
+```sh
+/opt/unitman/unitman-runner.sh start
+/opt/unitman/unitman-runner.sh stop
+```
+
+Под root при установленном systemd-юните используются `systemctl start/stop
+unitman-runner`, иначе — фоновый `unitman-runner start/stop` в каталоге
+установки. Обе команды также поднимают/останавливают nginx-прокси compose и не
+меняют `config.json`.
 
 Обновление:
 
 ```sh
-/opt/unitman/upgrade-runner.sh v1.2.4
+/opt/unitman/unitman-runner.sh update v1.2.4
 # или штатной командой самого раннера:
 /opt/unitman/unitman-runner update --version v1.2.4
 # последняя stable:
-/opt/unitman/upgrade-runner.sh --channel stable
+/opt/unitman/unitman-runner.sh update --channel stable
 ```
 
 Бинарь скачивается из того же OCI-релиза, сверяется по `checksums.txt`,
 заменяется атомарно (`unitman-runner.new` → `mv`), предыдущий сохраняется в
-`backups/unitman-runner.prev`, затем перезапускается `unitman-runner.service`.
+`backups/unitman-runner.prev`, затем раннер перезапускается (systemd-юнит или
+фоновый процесс). `config.json`, `runnerId` и секрет при обновлении не
+меняются; копия `config.json` дополнительно сохраняется в `backups/`.
+
 Откат:
 
 ```sh
-/opt/unitman/upgrade-runner.sh --rollback
+/opt/unitman/unitman-runner.sh update --rollback
 /opt/unitman/unitman-runner update --rollback
 ```
 
@@ -343,6 +401,14 @@ systemctl status unitman-runner
 curl -fsS http://127.0.0.1:8087/__unitman/health
 ```
 
+Для установки без root проверьте запуск и лог в пользовательском каталоге:
+
+```sh
+~/.local/share/unitman/unitman-runner.sh start
+~/.local/share/unitman/unitman-runner.sh stop
+tail -n 30 ~/.local/share/unitman/runner.log
+```
+
 ## Закрытый контур
 
 Онлайн-канал требует доступа к GHCR. Если его нет:
@@ -352,9 +418,10 @@ curl -fsS http://127.0.0.1:8087/__unitman/health
    (или `docker save`) в реестр клиента.
 2. Указать в `.env` `UNITMAN_IMAGE_PREFIX=<реестр клиента>` и при
    необходимости `UNITMAN_RELEASE_REPO=<реестр>/unitman-release`.
-3. Запускать `./upgrade.sh <версия>` / `./upgrade-runner.sh <версия>` без
-   обращения к GitHub.
-4. Полностью офлайн — `install.sh --offline unitman-release_vX.Y.Z.tar.gz`.
+3. Запускать `./unitman.sh update <версия>` / `./unitman-runner.sh update <версия>`
+   без обращения к GitHub.
+4. Полностью офлайн — `./unitman.sh install --offline unitman-release_vX.Y.Z.tar.gz`
+   (или `./unitman-runner.sh install --offline ... <backend-host>`).
 
 ## Ограничения MVP
 
@@ -362,4 +429,4 @@ curl -fsS http://127.0.0.1:8087/__unitman/health
 - Образы тегируются версией, без digest и подписи; теги `vX.Y.Z` не
   перезаписываются, указатели `stable`, `X`, `X.Y` — перезаписываются.
 - Edge-сервисы не публикуются.
-- `uninstall.sh` отсутствует.
+- Команды удаления/деинсталляции нет: `stop` только останавливает контейнеры.
